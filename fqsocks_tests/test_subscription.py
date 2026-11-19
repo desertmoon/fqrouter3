@@ -17,7 +17,7 @@ from fqsocks import config_file, subscription  # noqa: E402
 from fqsocks.pages import upstream  # noqa: E402
 
 
-CLASH = b"""proxies:
+CLASH = u"""proxies:
   - name: JP-1
     type: hysteria2
     server: jp.example.com
@@ -74,6 +74,16 @@ CLASH = b"""proxies:
     type: wireguard
     server: wg.example.com
     port: 51820
+  - name: 剩余流量：98.6 GB
+    type: vless
+    server: 127.0.0.1
+    port: 1
+    uuid: notice-not-a-node
+  - name: 套餐到期：2027-01-01
+    type: vless
+    server: 127.0.0.2
+    port: 1
+    uuid: another-notice
 """
 
 LINKS = b"""vless://11111111-2222-3333-4444-555555555555@us.example.com:20856?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=PUBKEY&sid=3e43ecfa&flow=xtls-rprx-vision#US-Reality
@@ -93,6 +103,13 @@ assert types.count('VLESS') == 2, types
 assert types.count('HTTP') == 1, types
 assert types.count('Shadowsocks') == 1, types
 assert any('wireguard' in problem for problem in problems)
+# Airports mix account notices into the proxy list ("remaining traffic",
+# "plan expires"). They point at fake endpoints, so they must not survive as
+# a node the user can select and that can never connect.
+assert not any('剩余流量' in (settings.get('name') or '')
+               for _, settings in servers), [s.get('name') for _, s in servers]
+assert not any('套餐到期' in (settings.get('name') or '')
+               for _, settings in servers), [s.get('name') for _, s in servers]
 
 by_name = dict((settings.get('name'), (proxy_type, settings)) for proxy_type, settings in servers)
 reality_type, reality = by_name['RE-1']

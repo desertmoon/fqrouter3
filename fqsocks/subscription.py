@@ -56,25 +56,29 @@ def looks_like_info(name):
 
 
 def dedupe(servers):
-    """Collapse entries that describe the same endpoint.
+    """Collapse entries that describe the same endpoint, dropping notices.
 
     Identity ignores the display name, because airports list one address once
     per entry ("JP-1", "JP-2") to spread load. Those are the same server, so
     keeping both would double the helper ports for no benefit. When an endpoint
     is covered by both a notice and a real label, the real label wins.
+
+    Entries whose name reads like an account notice are dropped outright. They
+    point at a fake endpoint (often ``127.0.0.1:1`` or a made-up host), so they
+    would otherwise survive deduplication as a node that can never connect and
+    would show up in the proxy list as "剩余流量：98.6 GB".
     """
     chosen = {}
     order = []
     for proxy_type, settings in servers:
+        if looks_like_info(settings.get('name') or ''):
+            continue
         identity = (proxy_type,) + tuple(
             sorted((key, str(value)) for key, value in settings.items() if 'name' != key))
         previous = chosen.get(identity)
         if previous is None:
             chosen[identity] = settings
             order.append(identity)
-            continue
-        if looks_like_info(previous.get('name') or '') and not looks_like_info(settings.get('name') or ''):
-            chosen[identity] = settings
     return [(identity[0], chosen[identity]) for identity in order]
 
 
