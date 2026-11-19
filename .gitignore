@@ -1,0 +1,14 @@
+# Build artifacts produced by the steps in android/BUILD.md. payload.zip is the
+# assembled 42MB payload and busybox is copied out of it, so neither belongs in
+# git; the small about pages next to them are kept because the build needs them.
+android/assets/payload.zip
+android/assets/busybox
+android/build/
+android/gen/
+android/classes/
+android/dex/
+*.apk
+*.keystore
+*.pyc
+__pycache__/
+.idea/

@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <title>IP</title>
+    <style>
+        body {
+            font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 12px 8px;
+            text-align: center;
+            color: #333;
+            background: transparent;
+        }
+
+        .ip {
+            font-size: 26px;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            word-break: break-all;
+            line-height: 1.25;
+            color: #1a1a1a;
+        }
+
+        .label {
+            font-size: 12px;
+            color: #999;
+            margin-bottom: 6px;
+        }
+
+        .meta {
+            font-size: 13px;
+            color: #666;
+            margin-top: 6px;
+        }
+
+        .link {
+            display: inline-block;
+            margin-top: 10px;
+            font-size: 12px;
+            color: #428bca;
+            text-decoration: none;
+        }
+
+        .error {
+            color: #d9534f;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+<div class="label">当前出口 IP</div>
+<div class="ip" id="ip">&hellip;</div>
+<div class="meta" id="meta"></div>
+<a class="link" id="detail" href="https://ip.sb/" target="_blank" rel="noopener"
+   style="display: none;">在 ip.sb 查看详情</a>
+
+<script>
+    // The iframe is served from 127.0.0.1, which counts as an insecure origin,
+    // so most public IP APIs reject us with a mixed-content or CORS block. A
+    // JSONP-ish fallback is not available for api.ip.sb either. Instead of
+    // fetching from the browser, this page asks the local app, which runs
+    // inside the tunnel and can reach api.ip.sb over plain HTTP.
+    var ipEl = document.getElementById('ip');
+    var metaEl = document.getElementById('meta');
+    var detailEl = document.getElementById('detail');
+
+    function showIp(text) {
+        ipEl.textContent = text;
+        detailEl.style.display = 'inline-block';
+    }
+
+    function showError(message) {
+        ipEl.className = 'ip error';
+        ipEl.textContent = message;
+    }
+
+    var MAX_ATTEMPTS = 4;
+    var MAX_PENDING_POLLS = 25;
+    var RETRY_DELAY = 4000;
+    var pendingPolls = 0;
+
+    // The panel is loaded the moment the home page appears, which is usually
+    // before the manager has finished bringing the tunnel up. Retrying a few
+    // times avoids showing a failure that is only a startup race.
+    function attempt(n) {
+        var request = new XMLHttpRequest();
+        request.open('GET', '/notice/ip?_t=' + new Date().getTime(), true);
+        request.timeout = 30000;
+        request.onreadystatechange = function () {
+            if (request.readyState !== 4) {
+                return;
+            }
+            if (200 !== request.status) {
+                retry(n, 'HTTP ' + request.status);
+                return;
+            }
+            var result;
+            try {
+                result = JSON.parse(request.responseText);
+            } catch (e) {
+                retry(n, 'bad response');
+                return;
+            }
+            if (result.pending) {
+                // The lookup is running in the background. Poll without
+                // consuming a retry slot, but give up eventually so a broken
+                // network does not spin forever.
+                pendingPolls += 1;
+                if (pendingPolls > MAX_PENDING_POLLS) {
+                    showError('获取失败');
+                    metaEl.textContent = '查询超时';
+                    return;
+                }
+                ipEl.textContent = '…';
+                metaEl.textContent = '正在通过代理查询出口 IP';
+                window.setTimeout(function () {
+                    attempt(n);
+                }, RETRY_DELAY);
+                return;
+            }
+            if (result.error) {
+                retry(n, result.error);
+                return;
+            }
+            showIp(result.ip);
+            var parts = [];
+            if (result.country) {
+                parts.push(result.country);
+            }
+            if (result.isp) {
+                parts.push(result.isp);
+            }
+            metaEl.textContent = parts.join(' · ');
+        };
+        request.onerror = request.ontimeout = function () {
+            retry(n, '连接超时');
+        };
+        request.send(null);
+    }
+
+    function retry(n, reason) {
+        if (n >= MAX_ATTEMPTS) {
+            showError('获取失败');
+            metaEl.textContent = reason;
+            return;
+        }
+        ipEl.textContent = '…';
+        metaEl.textContent = '代理尚未就绪，重试中';
+        window.setTimeout(function () {
+            attempt(n + 1);
+        }, RETRY_DELAY);
+    }
+
+    attempt(1);
+</script>
+</body>
+</html>
