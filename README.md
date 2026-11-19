@@ -69,14 +69,33 @@ These protocols use the Go sidecar `fqproxy-helper`
 launches it, reads its ready file, and forwards traffic through the
 loopback SOCKS5 port it assigns. No changes were needed for Python 3.
 
+## Subscriptions
+
+`fqsocks/subscription.py` turns a subscription URL into a batch of private
+servers. It accepts Clash YAML (`proxies:`), share links (`vless://`,
+`hysteria2://`, `hy2://`, `ss://`), and the whole-document-base64-wrapped
+variant that many providers serve. VLESS (including reality / ws / grpc /
+xhttp), Hysteria2, Shadowsocks and HTTP are importable; vmess, trojan and
+wireguard are reported as unsupported rather than silently dropped.
+
+Imported servers carry a `subscription_id`, and the subscription itself is
+recorded in `config['subscriptions']`, so refreshing replaces exactly the
+nodes that subscription created. The four handlers live in
+`fqsocks/pages/upstream.py` (`POST subscriptions/add`, `POST
+subscriptions/refresh`, `POST subscriptions/delete`, `GET subscriptions`) and
+the UI is the 「添加订阅」 button next to 「添加代理」.
+
 ## Tests
 
 ```bash
 cd fqsocks_tests
 FQPROXY_HELPER=/path/to/fqproxy-helper python3 test_helper.py
 python3 test_forward.py test_init.py test_upstream.py test_insecure.py test_mixed.py test_edge.py
+python3 test_subscription.py
 ```
 
 `test_helper`, `test_forward`, `test_init`, `test_insecure` require the
 helper binary and the two xray test servers
 (VLESS on 127.0.0.1:18443, Hysteria2 on 127.0.0.1:18444) running.
+`test_subscription` is self-contained (parsing is pure Python and the handlers
+are driven against an in-memory config).

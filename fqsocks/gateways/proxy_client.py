@@ -779,27 +779,65 @@ def http_get_once(proxy, scheme, host, port, path, timeout):
         socks5_connect(sock, host, port)
         if 'https' == scheme:
             sock = tls.wrap_socket(sock, server_hostname=host)
-        request = ('GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n'
-                   'Connection: close\r\n\r\n') % (path, host, HTTP_GET_USER_AGENT)
-        sock.sendall(request.encode('utf-8'))
-        chunks = []
-        while True:
-            chunk = sock.recv(8192)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        raw = b''.join(chunks)
-        head, _, body = raw.partition(b'\r\n\r\n')
-        status = head.split(b'\r\n')[0]
-        if b' 200 ' not in status:
-            raise ValueError('unexpected status %r' % status)
-        headers = {}
-        for line in head.split(b'\r\n')[1:]:
-            name, _, value = line.partition(b':')
-            headers[name.strip().lower()] = value.strip().lower()
-        if b'chunked' in headers.get(b'transfer-encoding', b''):
-            body = decode_chunked(body)
-        return body
+        return http_get_over_socket(sock, host, path)
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+
+def http_get_over_socket(sock, host, path):
+    """Send one GET on an established (optionally TLS wrapped) socket.
+
+    Shared by the proxy path and the direct path so chunked decoding and
+    status checking cannot drift apart between them.
+    """
+    request = ('GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n'
+               'Connection: close\r\n\r\n') % (path, host, HTTP_GET_USER_AGENT)
+    sock.sendall(request.encode('utf-8'))
+    chunks = []
+    while True:
+        chunk = sock.recv(8192)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    raw = b''.join(chunks)
+    head, _, body = raw.partition(b'\r\n\r\n')
+    status = head.split(b'\r\n')[0]
+    if b' 200 ' not in status:
+        raise ValueError('unexpected status %r' % status)
+    headers = {}
+    for line in head.split(b'\r\n')[1:]:
+        name, _, value = line.partition(b':')
+        headers[name.strip().lower()] = value.strip().lower()
+    if b'chunked' in headers.get(b'transfer-encoding', b''):
+        body = decode_chunked(body)
+    return body
+
+
+def http_get_direct(url, timeout=15):
+    """GET a URL without any proxy.
+
+    Subscription URLs are usually reachable directly; only when that fails is
+    the proxy path worth its cost, so the caller tries this one first.
+    """
+    sock = None
+    try:
+        parsed = urlparse.urlparse(url)
+        host = parsed.hostname
+        if not host:
+            raise ValueError('no host in %r' % url)
+        port = parsed.port or (443 if 'https' == parsed.scheme else 80)
+        path = parsed.path or '/'
+        if parsed.query:
+            path += '?' + parsed.query
+        sock = networking.create_tcp_socket(host, port, timeout)
+        sock.settimeout(timeout)
+        if 'https' == parsed.scheme:
+            sock = tls.wrap_socket(sock, server_hostname=host)
+        return http_get_over_socket(sock, host, path)
     finally:
         if sock is not None:
             try:

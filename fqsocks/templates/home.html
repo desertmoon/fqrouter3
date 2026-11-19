@@ -239,6 +239,7 @@
                     <a href="#proxy-list">{{ _('Proxies', '代理列表') }}</a>
                     <ul class="nav">
                         <li><a href="javascript:void(0);" id="nav-add-proxy">{{ _('Add Proxy', '添加个人代理') }}</a></li>
+                        <li><a href="javascript:void(0);" id="nav-add-subscription">{{ _('Add Subscription', '添加订阅') }}</a></li>
                     </ul>
                 </li>
             </ul>
@@ -496,6 +497,10 @@
                 <a id="show-add-proxy" class="btn btn-primary">
                     <span class="glyphicon glyphicon-plus"></span>
                     {{ _('Add Proxy', '添加代理') }}
+                </a>
+                <a id="show-add-subscription" class="btn btn-primary">
+                    <span class="glyphicon glyphicon-link"></span>
+                    {{ _('Add Subscription', '添加订阅') }}
                 </a>
             </div>
         </div>
@@ -873,6 +878,48 @@
     </div>
 
 
+</div>
+<!-- /.modal -->
+
+<!-- Modal -->
+<div class="modal fade" id="subscription-dialog" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-hidden="true">&times;</button>
+                <h4 class="modal-title">{{ _('Add Subscription', '添加订阅') }}</h4>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-danger hide"></div>
+                <div class="alert alert-info hide" id="subscription-progress"></div>
+                <p>{{ _(
+                    'Paste the subscription link from your provider. Every server it lists is imported at once. Imported servers stay private to you and are never uploaded anywhere.',
+                    '粘贴机场提供的订阅链接，订阅里的所有节点会一次性导入。导入的节点是私有的，不会被上传到任何地方。') }}</p>
+                <form role="form">
+                    <div class="form-group">
+                        <input name="url" type="text" class="form-control" autocapitalize="off"
+                               autocorrect="off" spellcheck="false"
+                               placeholder="{{ _('https://example.com/api/v1/client/subscribe?token=...', 'https://example.com/api/v1/client/subscribe?token=...') }}">
+                    </div>
+                    <div class="form-group">
+                        <div class="checkbox">
+                            <label>
+                                <input name="refresh" type="checkbox">
+                                {{ _('Also refresh my existing subscriptions now', '同时刷新已有的订阅') }}
+                            </label>
+                        </div>
+                    </div>
+                </form>
+                <div id="subscription-list"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" data-dismiss="modal">{{ _('Close', '关闭') }}</button>
+                <button class="btn btn-primary" id="add-subscription">
+                    {{ _('Import', '导入') }}
+                </button>
+            </div>
+        </div>
+    </div>
 </div>
 <!-- /.modal -->
 
@@ -1417,6 +1464,110 @@
 
         $('#show-add-proxy').click(function() {
             showAddProxy();
+        });
+
+        function loadSubscriptions() {
+            $.getJSON('/subscriptions', function (items) {
+                var $list = $('#subscription-list').empty();
+                if (!items || !items.length) {
+                    return;
+                }
+                var $table = $('<table class="table table-condensed"></table>');
+                $.each(items, function (i, item) {
+                    var $row = $('<tr></tr>');
+                    $row.append($('<td></td>').text(item.url).css({
+                        'word-break': 'break-all',
+                        'font-size': '12px'
+                    }));
+                    $row.append($('<td></td>').text(item.count + ' {{ _('servers', '个节点') }}')
+                        .css({'white-space': 'nowrap', 'font-size': '12px'}));
+                    var $delete = $('<button class="btn btn-danger btn-xs"></button>')
+                        .text("{{ _('Delete', '删除') }}")
+                        .click(function () {
+                            $.post('/subscriptions/delete?subscription_id=' + item.subscription_id,
+                                function () {
+                                    loadSubscriptions();
+                                });
+                        });
+                    $row.append($('<td></td>').append($delete));
+                    $table.append($row);
+                });
+                $list.html($table);
+            });
+        }
+
+        function showAddSubscription() {
+            $('#subscription-dialog .alert').addClass('hide');
+            $('#subscription-dialog #subscription-progress').addClass('hide');
+            $('#subscription-dialog form')[0].reset();
+            loadSubscriptions();
+            $('#subscription-dialog').modal('show');
+        }
+
+        $('#nav-add-subscription').click(function() {
+            showAddSubscription();
+            window.location.href = '#proxy-list';
+        });
+
+        $('#show-add-subscription').click(function() {
+            showAddSubscription();
+        });
+
+        function showSubscriptionProgress(message) {
+            var $progress = $('#subscription-dialog #subscription-progress');
+            $progress.html(message).removeClass('hide');
+            $('#subscription-dialog #add-subscription').prop('disabled', true);
+        }
+
+        function hideSubscriptionProgress() {
+            $('#subscription-dialog #subscription-progress').addClass('hide');
+            $('#subscription-dialog #add-subscription').prop('disabled', false);
+        }
+
+        $('#subscription-dialog #add-subscription').click(function () {
+            var url = $.trim($('#subscription-dialog [name=url]').val());
+            var alsoRefresh = $('#subscription-dialog [name=refresh]').is(':checked');
+            $('#subscription-dialog .alert').addClass('hide');
+            if (!url && !alsoRefresh) {
+                $('#subscription-dialog .alert')
+                    .html("{{ _('Please paste a subscription URL', '请粘贴订阅链接') }}")
+                    .removeClass('hide');
+                return;
+            }
+            // Downloading a subscription means fetching a URL that is often
+            // slow or blocked, so tell the user the dialog is working instead
+            // of leaving it looking dead for twenty seconds.
+            showSubscriptionProgress("{{ _('Importing, please wait...', '正在导入，请稍候…') }}");
+            var pending = url ? $.post('/subscriptions/add', {url: url}) : $.Deferred().resolve('').promise();
+            pending.then(function (error) {
+                if (error) {
+                    hideSubscriptionProgress();
+                    $('#subscription-dialog .alert').html(error).removeClass('hide');
+                    return;
+                }
+                if (!alsoRefresh) {
+                    hideSubscriptionProgress();
+                    $('#subscription-dialog').modal('hide');
+                    refreshProxyList();
+                    return;
+                }
+                showSubscriptionProgress("{{ _('Refreshing subscriptions...', '正在刷新订阅…') }}");
+                $.post('/subscriptions/refresh', function (refreshError) {
+                    hideSubscriptionProgress();
+                    if (refreshError) {
+                        $('#subscription-dialog .alert').html(refreshError).removeClass('hide');
+                        loadSubscriptions();
+                        return;
+                    }
+                    $('#subscription-dialog').modal('hide');
+                    refreshProxyList();
+                });
+            }, function () {
+                hideSubscriptionProgress();
+                $('#subscription-dialog .alert')
+                    .html("{{ _('Import failed, please check the URL and try again', '导入失败，请检查链接后重试') }}")
+                    .removeClass('hide');
+            });
         });
 
         $('#proxy-dialog [name=host]').blur(function() {

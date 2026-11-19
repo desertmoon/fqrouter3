@@ -267,6 +267,43 @@ _socket.socket`）。未连接的 socket 会跳过这个检查，所以早期的
 另一个必需的修复是 `FIRST_BYTE_TIMEOUT = 20`（原为 `5 + failed_times * 2`）：
 隧道内首字节耗时 2–3 秒，5 秒窗口在冷启动时不够。
 
+## 订阅导入（添加订阅）
+
+「添加代理」旁边新增「添加订阅」按钮，粘一个订阅链接就能一次导入整批节点。
+
+- 解析层 `fqsocks/subscription.py`：先按 Clash YAML 解（`proxies:` 列表），
+  不行再按分享链接解（`vless://` / `hysteria2://` / `hy2://` / `ss://`），
+  两种都不行时整体 base64 解一次再重试——这三步覆盖了市面上绝大多数订阅
+  服务端。支持的类型：VLESS（含 reality / ws / grpc / xhttp 全部选项）、
+  Hysteria2、Shadowsocks、HTTP；vmess、trojan、wireguard 会作为「不支持的
+  类型」汇总到 `problems` 里，不影响同批其它节点导入。
+- 去重按「除 name 外所有字段」比对：同一端点出现两次（常见于带倍率后缀的
+  镜像节点）只保留一个。订阅里混着的「剩余流量 / 套餐到期」这类信息条目会被
+  识别出来并让位给真实节点名，不会变成名为「剩余流量：98.6GB」的假节点。
+- 存储：每个导入的节点在 `private_servers` 里带 `subscription_id`，订阅本身在
+  `config['subscriptions']` 里记 `{url, proxy_ids, imported_at}`。刷新时先
+  pop 掉这批 `proxy_ids` 再写入新的，所以订阅里删掉的节点会真的从代理列表
+  消失，而不是越刷越多。
+- 四个 handler（`fqsocks/pages/upstream.py`）：`POST subscriptions/add`、
+  `POST subscriptions/refresh`、`POST subscriptions/delete`、
+  `GET subscriptions`。失败一律返回中文错误文本（`订阅地址必填` /
+  `订阅地址必须以 http:// 或 https:// 开头` / `下载失败：...` /
+  `没有可导入的节点：...`），且失败时**不写入任何节点**——先解析成功、再一次性
+  `update_config` 提交，避免半成品状态。
+- 抓取走 `proxy_client.http_get_direct()`（直连），失败才回落到
+  `http_get_via_proxy()`。理由：订阅服务器通常在国内可直连，走代理要多付
+  一次 2–3 秒的隧道成本；而如果直连被墙，用户本来就开着代理，回落也能成。
+- 前端 `templates/home.html`：导航和代理列表区各一个入口，共用
+  `#subscription-dialog` 弹窗；弹窗里既有「粘贴新链接」也有「刷新全部订阅」
+  勾选框，下方列出已有订阅（URL + 节点数 + 删除按钮）。导入过程中会显示
+  「正在导入，请稍候…」并禁用按钮，避免二十秒的下载期看起来像卡死。
+- 测试：`fqsocks_tests/test_subscription.py` 覆盖 Clash 去重、reality/ws/http
+  字段映射、分享链接（含 base64 userinfo 与 trojan 报错）、整体 base64 包裹、
+  四类垃圾输入、以及 handler 层的导入/列表/刷新收缩/删除/四种错误文本/失败
+  不落地。设备上另跑 `probe_sub.py` 确认同一套代码在 Android 运行时结果一致
+  （`parsed types: ['Hysteria2','VLESS','HTTP','Shadowsocks']`、
+  `problems: ['WG: unsupported type wireguard']`、`servers: 4`、`subs: 1`）。
+
 ## 已知限制
 
 - 20 个节点里只有 4 个 Cloudflare WS 节点在本网络可用；其余 16 个域名

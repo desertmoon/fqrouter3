@@ -63,6 +63,10 @@ def DEFAULT_CONFIG():
             'ss_enabled': False
         },
         'private_servers': {},
+        # Subscription sources the user imported. Each record keeps the URL and
+        # the ids of the servers it created, so a refresh can replace exactly
+        # those instead of touching servers added by hand.
+        'subscriptions': {},
         'proxy_helper': {
             'path': None,
             'vpn': None,
@@ -166,6 +170,8 @@ def migrate_config(config):
     source = public_servers.get('source')
     if not source or 'proxies.fqrouter.com' == source:
         public_servers['source'] = DEFAULT_PUBLIC_SERVERS_SOURCE
+    # Configs written before subscriptions existed have no such key at all.
+    config.setdefault('subscriptions', {})
     if not config['config_file']:
         return
     config_dir = os.path.dirname(config['config_file'])
