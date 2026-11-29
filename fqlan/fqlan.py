@@ -4,6 +4,7 @@ import logging
 import sys
 import logging.handlers
 import math
+import os
 import socket
 import struct
 import subprocess
@@ -12,6 +13,7 @@ import binascii
 import select
 import json
 import random
+import shlex
 import contextlib
 
 import gevent.monkey
@@ -28,8 +30,8 @@ RE_MAC_ADDRESS = re.compile(r'[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:
 RE_DEFAULT_GATEWAY = re.compile(r'default via (\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})')
 RE_IP_RANGE = re.compile(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/\d+)')
 RE_DEFAULT_INTERFACE = re.compile(r'dev\s+(.+?)\s+')
-ETH_ADDR_BROADCAST = '\xff\xff\xff\xff\xff\xff'
-ETH_ADDR_UNSPEC = '\x00\x00\x00\x00\x00\x00'
+ETH_ADDR_BROADCAST = b'\xff\xff\xff\xff\xff\xff'
+ETH_ADDR_UNSPEC = b'\x00\x00\x00\x00\x00\x00'
 SO_MARK = 36
 
 
@@ -122,7 +124,7 @@ def send_forged_arp(sock, victim_ip, victim_mac, from_ip, from_mac, to_mac):
     eth.dst = eth_aton(victim_mac)
     eth.data = arp
     eth.type = dpkt.ethernet.ETH_TYPE_ARP
-    sock.send(str(eth))
+    sock.send(bytes(eth))
     arp = dpkt.arp.ARP()
     arp.sha = eth_aton(to_mac)
     arp.spa = socket.inet_aton(victim_ip)
@@ -134,7 +136,7 @@ def send_forged_arp(sock, victim_ip, victim_mac, from_ip, from_mac, to_mac):
     eth.dst = eth_aton(from_mac)
     eth.data = arp
     eth.type = dpkt.ethernet.ETH_TYPE_ARP
-    sock.send(str(eth))
+    sock.send(bytes(eth))
 
 
 def handle_scan(ip, hostname, mark, factor):
@@ -154,6 +156,8 @@ def scan(ip_range=None, should_resolve_hostname=True, mark=None, factor=1):
     LOGGER.info('scan %s' % ip_range)
     greenlets = []
     default_gateway = get_default_gateway()
+    if should_resolve_hostname and mark:
+        ensure_mark_route(mark)
     for found_ip, found_mac in arping_list(my_ip, my_mac, list_ip(ip_range, factor), factor):
         if found_ip == my_ip:
             LOGGER.info('skip my ip: %s %s' % (found_ip, found_mac))
@@ -185,7 +189,7 @@ def resolve_hostname(mark, default_gateway, ip, mac):
         domain = '%s.in-addr.arpa' % ('.'.join(reversed(ip.split('.'))))
         request = dpkt.dns.DNS(id=get_transaction_id(), qd=[dpkt.dns.DNS.Q(name=domain, type=dpkt.dns.DNS_PTR)])
         sock.sendto(bytes(request), (default_gateway, 53))
-        ins, outs, errors = select.select([sock], [], [sock], timeout=1)
+        ins, outs, errors = select.select([sock], [], [sock], 1)
         if errors:
             raise Exception('socket error: %s' % errors)
         if sock in ins:
@@ -203,10 +207,13 @@ def get_transaction_id():
 def arping(my_ip, my_mac, ip):
     if not ip:
         return None
-    result = list(arping_list(my_ip, my_mac, [ip], 1))
-    if not result:
-        raise Exception('mac not found for %s' % ip)
-    return result[0][1]
+    # arping_list yields every ARP reply seen in the capture window, including
+    # replies to other hosts (the gateway answers constantly), so filter by the
+    # address we actually asked about.
+    for found_ip, found_mac in arping_list(my_ip, my_mac, [ip], 1):
+        if found_ip == ip:
+            return found_mac
+    raise Exception('mac not found for %s' % ip)
 
 
 def arping_list(my_ip, my_mac, ip_list, factor):
@@ -218,7 +225,7 @@ def arping_list(my_ip, my_mac, ip_list, factor):
         count = 0
         found_set = set()
         while True:
-            ins, outs, errors = select.select([sock], [], [sock], timeout=0.5)
+            ins, outs, errors = select.select([sock], [], [sock], 0.5)
             if errors:
                 raise Exception('socket error: %s' % errors)
             if ins:
@@ -244,7 +251,7 @@ def send_arp_request(sock, my_mac, my_ip, request_ip):
     eth.dst = ETH_ADDR_BROADCAST
     eth.data = arp
     eth.type = dpkt.ethernet.ETH_TYPE_ARP
-    sock.send(str(eth))
+    sock.send(bytes(eth))
 
 
 def receive_arp_reply(sock):
@@ -260,7 +267,7 @@ def eth_aton(mac):
 
 
 def eth_ntoa(mac):
-    return binascii.hexlify(mac)
+    return binascii.hexlify(mac).decode('ascii')
 
 
 def list_ip(ip_list, factor):
@@ -300,7 +307,7 @@ def int_to_ip(ip_as_int):
 
 def get_default_ip_range():
     for line in get_ip_route_output().splitlines():
-        if 'dev %s' % LAN_INTERFACE in line:
+        if 'dev %s' % get_lan_interface() in line:
             match = RE_IP_RANGE.search(line)
             if match:
                 return match.group(0)
@@ -308,13 +315,108 @@ def get_default_ip_range():
 
 
 def get_default_gateway():
-    for line in get_ip_route_output().splitlines():
-        if 'dev %s' % LAN_INTERFACE not in line:
+    """Return the default gateway address on the LAN interface.
+
+    Android keeps the default route in a per-interface table (``table wlan0``,
+    numbered 1000+) rather than in ``main``, so a plain ``ip route`` shows no
+    default at all. ``ip route show table all`` lists every table and is the
+    only form that works with both busybox and toybox.
+    """
+    interface = get_lan_interface()
+    # busybox needs the applet name spelled out: "busybox ip route", not
+    # "busybox route" (the latter exits 127)
+    ip_command = '%s ip' % IP_COMMAND if IP_COMMAND and 'busybox' in IP_COMMAND else (IP_COMMAND or 'ip')
+    outputs = []
+    for command in (
+            '%s -4 route show table all' % ip_command,
+            '%s -4 route show table %s' % (ip_command, interface),
+            '%s -4 route' % ip_command):
+        try:
+            outputs.append(_decode(subprocess.check_output(
+                shlex.split(command), stderr=subprocess.STDOUT)))
+        except (subprocess.CalledProcessError, OSError):
             continue
-        match = RE_DEFAULT_GATEWAY.search(line)
-        if match:
-            return match.group(1)
+    for output in outputs:
+        for line in output.splitlines():
+            if 'default' not in line:
+                continue
+            if 'dev %s' % interface not in line:
+                continue
+            match = RE_DEFAULT_GATEWAY.search(line)
+            if match:
+                return match.group(1)
+    gateway = read_proc_net_route_gateway(interface)
+    if gateway:
+        return gateway
     raise Exception('failed to find default gateway')
+
+
+def ensure_mark_route(mark, interface=None):
+    """Route packets carrying ``mark`` through the LAN interface table.
+
+    Android keeps the default route in a per-interface table (``table wlan0``,
+    id 1000+), so a marked socket matches no ``ip rule`` and falls through to
+    ``main``, which has no default route: sendto() then fails with
+    ENETUNREACH. Adding a dedicated rule pointing at the interface table makes
+    marked traffic routable.
+
+    ``busybox ip rule`` cannot parse interface names ("invalid argument 'wlan0'
+    to 'table ID'"), so the system ``ip`` binary is used when it exists.
+    """
+    interface = interface or get_lan_interface()
+    if not interface:
+        return False
+    mark_int = eval(mark) if isinstance(mark, str) else mark
+    ip_command = '/system/bin/ip'
+    if not os.path.exists(ip_command):
+        ip_command = IP_COMMAND or 'ip'
+        if 'busybox' in ip_command:
+            # busybox ip rule does not accept interface names as tables
+            return False
+    # the rule may already be there from a previous run
+    try:
+        subprocess.check_output(
+            [ip_command, 'rule', 'del', 'fwmark', hex(mark_int)],
+            stderr=subprocess.STDOUT)
+    except (subprocess.CalledProcessError, OSError):
+        pass
+    try:
+        subprocess.check_output(
+            [ip_command, 'rule', 'add', 'fwmark', hex(mark_int), 'lookup', interface],
+            stderr=subprocess.STDOUT)
+    except (subprocess.CalledProcessError, OSError) as e:
+        LOGGER.warning('failed to add ip rule for fwmark %s: %s' % (hex(mark_int), e))
+        return False
+    LOGGER.info('added ip rule: fwmark %s lookup %s' % (hex(mark_int), interface))
+    return True
+
+
+def teardown_mark_route(mark):
+    """Remove the rule installed by ensure_mark_route()."""
+    mark_int = eval(mark) if isinstance(mark, str) else mark
+    ip_command = '/system/bin/ip'
+    if not os.path.exists(ip_command):
+        ip_command = IP_COMMAND or 'ip'
+    try:
+        subprocess.check_output(
+            [ip_command, 'rule', 'del', 'fwmark', hex(mark_int)],
+            stderr=subprocess.STDOUT)
+        LOGGER.info('removed ip rule: fwmark %s' % hex(mark_int))
+    except (subprocess.CalledProcessError, OSError):
+        pass
+
+
+def read_proc_net_route_gateway(interface):
+    """Read the gateway from /proc/net/route for the given interface."""
+    routes = read_proc_net_route()
+    if not routes:
+        return None
+    for route in routes:
+        if route['iface'] != interface:
+            continue
+        if route['is_default'] and '0.0.0.0' != route['gateway']:
+            return route['gateway']
+    return None
 
 
 def _decode(output):
@@ -458,7 +560,7 @@ def get_ip_and_mac():
                 stderr=subprocess.STDOUT)
         else:
             output = subprocess.check_output('ifconfig %s' % get_lan_interface(), stderr=subprocess.STDOUT, shell=True)
-        output = output.lower()
+        output = _decode(output).lower()
         match = RE_MAC_ADDRESS.search(output)
         if match:
             mac = match.group(0)
