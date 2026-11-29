@@ -56,6 +56,36 @@ SOCKS_RULES = [
         {'target': 'DNAT', 'extra': 'to:10.1.2.3:12345'},
         ('nat', 'PREROUTING', '-p tcp ! -s 10.1.2.3 -j DNAT --to-destination 10.1.2.3:12345')
     )]
+# The transparent gateway only listens on IPv4, and most Android kernels have no
+# ip6tables nat table, so IPv6 cannot be redirected. Block it instead of letting
+# it bypass the tunnel: applications then fall back to IPv4 and get proxied.
+# ICMPv6 stays allowed because neighbour discovery needs it; TCP/UDP are rejected
+# rather than dropped so applications fail over immediately instead of timing out.
+IPV6_BLOCK_RULES = [
+    (
+        {'target': 'ACCEPT', 'iface_out': 'lo'},
+        ('filter', 'OUTPUT', '-o lo -j ACCEPT')
+    ), (
+        {'target': 'ACCEPT', 'prot': 'ipv6-icmp'},
+        ('filter', 'OUTPUT', '-p ipv6-icmp -j ACCEPT')
+    ), (
+        # DNS has to stay reachable: on IPv6-only-DNS networks (China Telecom
+        # hands out 240e:58:c000:... and nothing else) blocking it breaks name
+        # resolution for every process, including fqsocks itself. IPv4 DNS is
+        # redirected into the tunnel by DNS_RULES, but the kernel has no ip6tables
+        # nat table, so IPv6 queries cannot be redirected and must be let through.
+        {'target': 'ACCEPT', 'prot': 'udp', 'extra': 'dpt:53'},
+        ('filter', 'OUTPUT', '-p udp --dport 53 -j ACCEPT')
+    ), (
+        {'target': 'ACCEPT', 'prot': 'tcp', 'extra': 'dpt:53'},
+        ('filter', 'OUTPUT', '-p tcp --dport 53 -j ACCEPT')
+    ), (
+        {'target': 'REJECT', 'prot': 'tcp', 'extra': 'reject-with tcp-reset'},
+        ('filter', 'OUTPUT', '-p tcp -j REJECT --reject-with tcp-reset')
+    ), (
+        {'target': 'REJECT'},
+        ('filter', 'OUTPUT', '-j REJECT')
+    )]
 default_dns_server = config.get_default_dns_server()
 DNS_HANDLER = fqdns.DnsHandler(
     enable_china_domain=True, enable_hosted_domain=True,
@@ -110,7 +140,11 @@ def run():
     shutdown_hook.add(functools.partial(iptables.delete_rules, DNS_RULES))
     iptables.insert_rules(SOCKS_RULES)
     shutdown_hook.add(functools.partial(iptables.delete_rules, SOCKS_RULES))
+    if iptables.init_ipv6_fq_chain():
+        iptables.insert_rules(IPV6_BLOCK_RULES, command=iptables.IPV6)
+        shutdown_hook.add(functools.partial(iptables.delete_rules, IPV6_BLOCK_RULES, command=iptables.IPV6))
     wifi.setup_lo_alias()
+    shutdown_hook.add(wifi.teardown_lo_alias)
     args = [
         '--log-level', 'INFO',
         '--log-file', '/data/data/fq.router2/log/fqsocks.log',

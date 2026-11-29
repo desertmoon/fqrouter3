@@ -154,6 +154,7 @@ class ProxyHelper(object):
 
         request = {
             'vpn': self.is_vpn_mode(),
+            'bind_address': self.bind_address() or '',
             'log_level': (self.config.get('proxy_helper') or {}).get('log_level') or 'warning',
             'log_file': self.log_file_path(),
             'dns': self.dns_servers(),
@@ -254,6 +255,20 @@ class ProxyHelper(object):
         if configured is not None:
             return bool(configured)
         return networking.SPI.get('create_tcp_socket') is not networking._create_tcp_socket
+
+    def bind_address(self):
+        """Source address the helper must bind every socket to, if any.
+
+        Root mode has no VpnService, so the manager instead installs an
+        iptables rule that DNATs all outbound TCP into the local transparent
+        gateway -- excluding only traffic whose source is the loopback alias
+        (``--outbound-ip``, 10.1.2.3). A helper socket that binds that address
+        escapes the redirect; one that does not would send its own node
+        handshakes back into fqsocks and loop.
+        """
+        if self.is_vpn_mode():
+            return None
+        return getattr(networking, 'OUTBOUND_IP', None) or None
 
     def log_file_path(self):
         if self.log_file:

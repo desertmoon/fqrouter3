@@ -657,6 +657,24 @@ def setup_lo_alias():
     iptables.insert_rules(RULES, to_fq_chain=False)
 
 
+def teardown_lo_alias():
+    """Undo setup_lo_alias().
+
+    Without this the 10.1.2.3 alias and its MASQUERADE rule outlive the
+    process. The alias alone is harmless, but the leftover MASQUERADE makes
+    every later connection appear to originate from 10.1.2.3, which no longer
+    exists, so the device loses connectivity until it is removed by hand.
+    """
+    try:
+        iptables.delete_rules(RULES, to_fq_chain=False)
+    except:
+        LOGGER.exception('failed to delete lo alias rules')
+    try:
+        shell_execute('%s lo:1 0.0.0.0' % IFCONFIG_PATH)
+    except:
+        LOGGER.exception('failed to remove lo:1 alias')
+
+
 def setup_network_interface_ip(iface, ip, netmask):
     shell_execute('%s %s %s netmask %s' % (IFCONFIG_PATH, iface, ip, netmask))
 

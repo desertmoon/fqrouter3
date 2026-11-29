@@ -2,8 +2,10 @@ import logging
 from gevent import subprocess
 import gevent
 import os
+import posix
+import tempfile
 import functools
-import os
+import shlex
 
 LOGGER = logging.getLogger('fqrouter.%s' % __name__)
 
@@ -11,6 +13,11 @@ BUSYBOX_PATH = '/data/data/fq.router2/busybox'
 PYTHON_PATH = '/data/data/fq.router2/python/bin/python'
 PYTHON_HOME = '/data/data/fq.router2/python'
 USE_SU = False
+# shutdown hooks run from a signal handler, where gevent forbids switching
+# greenlets, so gevent.subprocess raises BlockingSwitchOutError and the teardown
+# silently does nothing (leaving the device routed into a dead proxy). Set this
+# to run commands through the raw os.system/os.popen instead.
+RAW = False
 
 
 def launch_python(name, args, on_exit=None):
@@ -78,6 +85,8 @@ def monitor_process(name, proc, on_exit):
 
 
 def call(args):
+    if RAW:
+        return run_raw(args)
     if USE_SU:
         proc = subprocess.Popen('su', stdin=subprocess.PIPE)
         proc.stdin.write(' '.join(args))
@@ -88,7 +97,61 @@ def call(args):
         return subprocess.call(args)
 
 
+def run_raw(args):
+    """Run a command without gevent, for use inside a signal handler.
+
+    os.system and os.popen are both unusable here: gevent monkey-patches
+    subprocess.Popen, and CPython 3.14's os.popen is implemented on top of
+    subprocess, so it raises BlockingSwitchOutError from the signal handler.
+    The posix module is the raw C builtin and is never patched, so it keeps
+    working while the hub is unavailable.
+    """
+    command = _raw_command(args)
+    LOGGER.info('run raw: %s' % command)
+    return posix.system(command) >> 8
+
+
+def run_raw_output(args):
+    command = _raw_command(args)
+    LOGGER.info('run raw: %s' % command)
+    path = os.path.join(tempfile.gettempdir(), 'fqrouter-raw-output.txt')
+    status = posix.system('%s > %s 2>/dev/null' % (command, shlex.quote(path)))
+    output = b''
+    try:
+        fd = posix.open(path, posix.O_RDONLY)
+        try:
+            while True:
+                chunk = posix.read(fd, 65536)
+                if not chunk:
+                    break
+                output += chunk
+        finally:
+            posix.close(fd)
+    except OSError:
+        pass
+    finally:
+        try:
+            posix.unlink(path)
+        except OSError:
+            pass
+    if status >> 8:
+        raise OSError('command failed with %s: %s' % (status >> 8, command))
+    return output.decode('utf-8', 'replace')
+
+
+def _raw_command(args):
+    command = ' '.join(shlex.quote(arg) for arg in args)
+    if USE_SU:
+        command = 'su -c %s' % shlex.quote(command)
+    return command
+
+
 def check_call(args):
+    if RAW:
+        retcode = run_raw(args)
+        if retcode:
+            raise OSError('command failed with %s: %s' % (retcode, ' '.join(args)))
+        return 0
     if USE_SU:
         proc = subprocess.Popen('su', stdin=subprocess.PIPE)
         proc.stdin.write(' '.join(args))
@@ -103,6 +166,8 @@ def check_call(args):
 
 
 def check_output(args):
+    if RAW:
+        return run_raw_output(args)
     if USE_SU:
         proc = subprocess.Popen('su', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
         proc.stdin.write(' '.join(args))
