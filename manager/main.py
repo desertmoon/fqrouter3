@@ -23,6 +23,7 @@ import comp_shortcut
 import fqsocks.pages.downstream
 import fqsocks.config_file
 import fqdns.fqdns as fqdns
+import fqlan.fqlan as fqlan
 
 FQROUTER_VERSION = 'UNKNOWN'
 LOGGER = logging.getLogger('fqrouter.%s' % __name__)
@@ -31,6 +32,7 @@ MANAGER_LOG_FILE = os.path.join(LOG_DIR, 'manager.log')
 WIFI_LOG_FILE = os.path.join(LOG_DIR, 'wifi.log')
 FQDNS_LOG_FILE = os.path.join(LOG_DIR, 'fqdns.log')
 FQLAN_LOG_FILE = os.path.join(LOG_DIR, 'fqlan.log')
+LAN_SCAN_MARK = '0xcafe'
 DNS_RULES = [
     (
         {'target': 'ACCEPT', 'extra': 'udp dpt:53 mark match 0xcafe', 'optional': True},
@@ -145,6 +147,9 @@ def run():
         shutdown_hook.add(functools.partial(iptables.delete_rules, IPV6_BLOCK_RULES, command=iptables.IPV6))
     wifi.setup_lo_alias()
     shutdown_hook.add(wifi.teardown_lo_alias)
+    # the fwmark route for LAN scanning is created lazily by fqlan.scan(),
+    # but always tear it down in case a scan left it behind
+    shutdown_hook.add(functools.partial(fqlan.teardown_mark_route, LAN_SCAN_MARK))
     args = [
         '--log-level', 'INFO',
         '--log-file', '/data/data/fq.router2/log/fqsocks.log',
