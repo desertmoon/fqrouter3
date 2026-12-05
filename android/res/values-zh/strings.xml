@@ -243,4 +243,8 @@
     <string name="x86_is_not_supported">尚未支持x86的设备</string>
     <string name="status_3g_apn_has_proxy">3G APN 不能是 wap</string>
     <string name="status_check_existing_process">检查是否已经启动了</string>
+    <string name="menu_stop">停止</string>
+    <string name="menu_start">启动</string>
+    <string name="status_stopped">已停止</string>
+    <string name="status_stopping">正在停止</string>
 </resources>

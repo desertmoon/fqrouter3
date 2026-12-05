@@ -32,4 +32,10 @@
             android:text="@string/button_full_power"
             android:id="@+id/fullPowerButton" android:layout_gravity="center" android:layout_marginTop="40dp"
             android:visibility="gone"/>
+    <Button
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/menu_start"
+            android:id="@+id/startButton" android:layout_gravity="center" android:layout_marginTop="40dp"
+            android:visibility="gone"/>
 </FrameLayout>

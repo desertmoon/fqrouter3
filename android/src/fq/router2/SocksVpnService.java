@@ -23,6 +23,16 @@ import java.util.concurrent.Executors;
 public class SocksVpnService extends VpnService {
 
     private static ParcelFileDescriptor tunPFD;
+    /**
+     * Held so that {@link #closeTunnel()} can unblock the accept loop. Without this the thread
+     * stays parked in {@code accept()} and the next start fails to bind "fdsock2" again.
+     */
+    private static LocalServerSocket fdServerSocket;
+    /**
+     * Set while the tunnel is being torn down by the Stop menu item. {@link #onDestroy()} checks it
+     * so that a user requested stop does not also kill the manager process.
+     */
+    private static boolean stopOnly;
     private Set<String> skippedFds = new HashSet<String>();
     private Set<Integer> stagingFds = new HashSet<Integer>();
 
@@ -51,6 +61,7 @@ public class SocksVpnService extends VpnService {
 
     private void startVpn() {
         try {
+            stopOnly = false;
             if (tunPFD != null) {
                 throw new RuntimeException("another VPN is still running");
             }
@@ -132,7 +143,8 @@ public class SocksVpnService extends VpnService {
     }
 
     private void listenFdServerSocket(final FileDescriptor tunFD) throws Exception {
-        final LocalServerSocket fdServerSocket = new LocalServerSocket("fdsock2");
+        final LocalServerSocket serverSocket = new LocalServerSocket("fdsock2");
+        fdServerSocket = serverSocket;
         try {
             ExecutorService executorService = Executors.newFixedThreadPool(16);
             int count = 0;
@@ -159,7 +171,10 @@ public class SocksVpnService extends VpnService {
             }
             executorService.shutdown();
         } finally {
-            fdServerSocket.close();
+            if (fdServerSocket == serverSocket) {
+                fdServerSocket = null;
+            }
+            serverSocket.close();
         }
     }
 
@@ -321,6 +336,21 @@ public class SocksVpnService extends VpnService {
 
 
     private void stopVpn() {
+        // consume the flag: stopService() from stopTunnel() arrives here later, and only that path
+        // is allowed to leave the manager process running
+        boolean keepManager = stopOnly;
+        stopOnly = false;
+        closeTunnel();
+        if (!keepManager) {
+            ExitService.execute(this);
+        }
+    }
+
+    /**
+     * Closes the tun descriptor and the fdsock listener without touching the manager process. Safe
+     * to call repeatedly.
+     */
+    static void closeTunnel() {
         if (tunPFD != null) {
             try {
                 tunPFD.close();
@@ -329,7 +359,31 @@ public class SocksVpnService extends VpnService {
             }
             tunPFD = null;
         }
-        ExitService.execute(this);
+        if (fdServerSocket != null) {
+            try {
+                fdServerSocket.close();
+            } catch (IOException e) {
+                LogUtils.e("failed to stop fdServerSocket", e);
+            }
+            fdServerSocket = null;
+        }
+    }
+
+    /**
+     * Called by {@link ExitService} when the user stops the tunnel but wants to keep the manager
+     * alive so that it can be restarted without redeploying the payload.
+     */
+    public static void stopTunnel(Context context) {
+        LogUtils.i("stopTunnel");
+        // deliberately left set: stopService() reaches onDestroy() asynchronously, and that is
+        // where the flag is consumed. startVpn() clears it in case the service was not running.
+        stopOnly = true;
+        closeTunnel();
+        try {
+            context.stopService(new Intent(context, SocksVpnService.class));
+        } catch (Exception e) {
+            LogUtils.e("failed to stop vpn service", e);
+        }
     }
 
     private void handleFatalError(String message) {

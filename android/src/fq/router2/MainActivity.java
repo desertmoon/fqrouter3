@@ -48,8 +48,16 @@ public class MainActivity extends Activity implements
     private final static int ITEM_ID_CLEAN_DNS = 5;
     private final static int ITEM_ID_ABOUT = 6;
     private final static int ITEM_ID_OPEN_FULL_GOOGLE_PLAY = 7;
+    private final static int ITEM_ID_TOGGLE = 8;
     private final static int ASK_VPN_PERMISSION = 1;
     public static boolean isReady;
+    /**
+     * Mirrors "the manager answered /ping at least once". Only consulted in root mode, where the
+     * tunnel is not used and {@link SocksVpnService#isRunning()} therefore cannot tell us anything.
+     */
+    private boolean managerAlive;
+    private boolean launchHandled;
+    private int webViewProgress;
     private Handler handler = new Handler();
     private String upgradeUrl;
     private boolean downloaded;
@@ -85,6 +93,13 @@ public class MainActivity extends Activity implements
         ExitingIntent.register(this);
         SocksVpnConnectedIntent.register(this);
         gestureDetector = new GestureDetector(this, new MyGestureDetector());
+        Button startButton = (Button) findViewById(R.id.startButton);
+        startButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                toggleService();
+            }
+        });
         Button fullPowerButton = (Button) findViewById(R.id.fullPowerButton);
         fullPowerButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -384,6 +399,9 @@ public class MainActivity extends Activity implements
         }
         menu.add(Menu.NONE, ITEM_ID_REPORT_ERROR, Menu.NONE, R.string.menu_report_error);
         menu.add(Menu.NONE, ITEM_ID_ABOUT, Menu.NONE, R.string.menu_about);
+        // the toggle sits to the left of Exit and mirrors the actual state, so a stopped tunnel
+        // shows "Start" instead of a dead "Stop"
+        addMenuItem(menu, ITEM_ID_TOGGLE, _(isServiceRunning() ? R.string.menu_stop : R.string.menu_start));
         addMenuItem(menu, ITEM_ID_EXIT, _(R.string.menu_exit));
         return super.onCreateOptionsMenu(menu);
     }
@@ -403,7 +421,9 @@ public class MainActivity extends Activity implements
 
     @Override
     public boolean onMenuItemSelected(int featureId, MenuItem item) {
-        if (ITEM_ID_EXIT == item.getItemId()) {
+        if (ITEM_ID_TOGGLE == item.getItemId()) {
+            toggleService();
+        } else if (ITEM_ID_EXIT == item.getItemId()) {
             exit();
         } else if (ITEM_ID_REPORT_ERROR == item.getItemId()) {
             new ErrorReportEmail(this).send();
@@ -559,6 +579,76 @@ public class MainActivity extends Activity implements
         return getResources().getString(id);
     }
 
+    /**
+     * True while the tunnel is up, or while the manager is up in root mode where there is no tun.
+     * {@link #isReady} is the cheapest signal and is maintained by {@link #onReady()},
+     * {@link #onStopped()} and {@link #onExiting()}, so the menu never has to probe the process
+     * table from the UI thread.
+     */
+    private boolean isServiceRunning() {
+        return isReady || SocksVpnService.isRunning() || managerAlive;
+    }
+
+    private void toggleService() {
+        if (isServiceRunning()) {
+            stopService();
+        } else {
+            startService();
+        }
+    }
+
+    /**
+     * Stops the tunnel and the manager but keeps this activity, so the user can start again from
+     * the same screen. The payload stays deployed on disk, so the restart skips the unzip step.
+     */
+    private void stopService() {
+        updateStatus(_(R.string.status_stopping), 50);
+        displayNotification(this, _(R.string.status_stopping));
+        ExitService.execute(this, true);
+        managerAlive = false;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!SocksVpnService.isRunning()) {
+                    onStopped();
+                }
+            }
+        }, 2500);
+    }
+
+    private void startService() {
+        isReady = false;
+        launchHandled = false;
+        managerAlive = false;
+        webViewProgress = 0;
+        invalidateOptionsMenu();
+        updateStatus(_(R.string.status_launching), 10);
+        findViewById(R.id.startButton).setVisibility(View.GONE);
+        findViewById(R.id.statusTextView).setVisibility(View.VISIBLE);
+        findViewById(R.id.progressBar).setVisibility(View.VISIBLE);
+        LaunchService.execute(this);
+        watchLaunchProgress();
+    }
+
+    /**
+     * Mirrors {@link #onExiting()} but keeps the activity usable: the splash widgets come back and
+     * the start button replaces the web view.
+     */
+    private void onStopped() {
+        LogUtils.i("onStopped");
+        isReady = false;
+        invalidateOptionsMenu();
+        findViewById(R.id.webView).setVisibility(View.GONE);
+        findViewById(R.id.progressBar).setVisibility(View.GONE);
+        findViewById(R.id.hintTextView).setVisibility(View.GONE);
+        findViewById(R.id.fullPowerButton).setVisibility(View.GONE);
+        findViewById(R.id.startButton).setVisibility(View.VISIBLE);
+        TextView statusTextView = (TextView) findViewById(R.id.statusTextView);
+        statusTextView.setText(_(R.string.status_stopped));
+        statusTextView.setVisibility(View.VISIBLE);
+        displayNotification(this, _(R.string.status_stopped));
+    }
+
     @Override
     public void onLaunched(boolean isVpnMode) {
         LogUtils.i("onLaunched: isVpnMode=" + isVpnMode + ", vpnRunning=" + LaunchService.isVpnRunning(this));
@@ -579,6 +669,7 @@ public class MainActivity extends Activity implements
 
     public void onReady() {
         isReady = true;
+        managerAlive = true;
         invalidateOptionsMenu();
         updateStatus(_(R.string.status_ready), 100);
         displayNotification(this, _(R.string.status_ready));
@@ -762,6 +853,7 @@ public class MainActivity extends Activity implements
         findViewById(R.id.progressBar).setVisibility(View.GONE);
         findViewById(R.id.hintTextView).setVisibility(View.GONE);
         findViewById(R.id.fullPowerButton).setVisibility(View.GONE);
+        findViewById(R.id.startButton).setVisibility(View.GONE);
         findViewById(R.id.statusTextView).setVisibility(View.VISIBLE);
         TextView statusTextView = (TextView) findViewById(R.id.statusTextView);
         statusTextView.setText(_(R.string.status_exiting));
