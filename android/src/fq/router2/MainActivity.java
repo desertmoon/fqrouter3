@@ -102,6 +102,106 @@ public class MainActivity extends Activity implements
             showWebView();
         } else {
             LaunchService.execute(this);
+            watchLaunchProgress();
+        }
+        askPostNotifications();
+    }
+
+    /**
+     * Android 13 introduced a runtime permission for notifications; without it the status
+     * notification is silently dropped. Ask once, on first launch.
+     */
+    /**
+     * The launch happens on a background thread inside LaunchService and reports back with a
+     * broadcast. On some devices those broadcasts are enqueued but never dispatched, which left
+     * the activity stuck on the splash screen ("VPN启动中") with a working tunnel behind it.
+     * Polling real state is deterministic, so use it as the fallback and keep broadcasts as the
+     * fast path.
+     *
+     * The poll must not run on the UI thread: probing the process table spawns a shell, and doing
+     * that from a Handler froze the activity.
+     */
+    private void watchLaunchProgress() {
+        final String pingUrl = "http://127.0.0.1:" + ConfigUtils.getHttpManagerPort() + "/ping";
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean rooted = ShellUtils.checkRooted();
+                boolean vpnRequested = false;
+                for (int i = 0; i < 180; i++) {
+                    if (isReady || isFinishing()) {
+                        return;
+                    }
+                    if (rooted) {
+                        if (pong(pingUrl)) {
+                            ready(!rooted, "manager answered after " + i + "s");
+                            return;
+                        }
+                    } else if (LaunchService.isVpnRunning(MainActivity.this)) {
+                        ready(true, "vpn is running after " + i + "s");
+                        return;
+                    } else if (!vpnRequested && pong(pingUrl)) {
+                        // The manager is up, so ask for the VPN consent now. SocksVpnConnectedIntent
+                        // is a broadcast too, hence keep polling for the tunnel below.
+                        vpnRequested = true;
+                        LogUtils.i("watchLaunchProgress: manager is up, starting vpn");
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isReady && !launchHandled) {
+                                    onLaunched(true);
+                                }
+                            }
+                        });
+                    }
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+                LogUtils.i("watchLaunchProgress: gave up waiting for the manager");
+            }
+        }, "launch-watch");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private boolean pong(String pingUrl) {
+        try {
+            String content = HttpUtils.get(pingUrl);
+            return content != null && content.contains("PONG");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void ready(final boolean isVpnMode, final String reason) {
+        LogUtils.i("watchLaunchProgress: " + reason);
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isReady) {
+                    return;
+                }
+                if (!launchHandled) {
+                    launchHandled = true;
+                    onLaunched(isVpnMode);
+                } else {
+                    onReady();
+                    showWebView();
+                }
+            }
+        });
+    }
+
+    private void askPostNotifications() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return;
         }
         requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
                 ASK_POST_NOTIFICATIONS);
@@ -129,7 +229,7 @@ public class MainActivity extends Activity implements
         if (isReady) {
             WebView webView = (WebView) findViewById(R.id.webView);
             webView.loadUrl("javascript:onPause()");
-            CookieSyncManager.getInstance().sync();
+            android.webkit.CookieManager.getInstance().flush();
         }
     }
 
@@ -149,9 +249,16 @@ public class MainActivity extends Activity implements
             return;
         }
         WebView webView = (WebView) findViewById(R.id.webView);
+        // A WebView that is GONE never gets a surface, so its renderer is never spawned and
+        // the page stalls at progress 10. Make it visible before the first load.
+        if (webView.getVisibility() != View.VISIBLE) {
+            webView.setVisibility(View.VISIBLE);
+        }
         webView.getSettings().setJavaScriptEnabled(true);
+        webView.getSettings().setDomStorageEnabled(true);
         webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
-        webView.loadUrl("http://127.0.0.1:" + ConfigUtils.getHttpManagerPort() + "/home");
+        LogUtils.i("webview package: " + WebView.getCurrentWebViewPackage());
+        LogUtils.i("webview user agent: " + webView.getSettings().getUserAgentString());
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
@@ -168,10 +275,76 @@ public class MainActivity extends Activity implements
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                LogUtils.i("onPageStarted: " + url);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
-                CookieSyncManager.getInstance().sync();
+                LogUtils.i("onPageFinished: " + url + ", progress=" + view.getProgress());
+            }
+
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                LogUtils.e("onReceivedError: " + errorCode + " " + description + " " + failingUrl);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, android.webkit.WebResourceRequest request,
+                                            android.webkit.WebResourceResponse errorResponse) {
+                LogUtils.e("onReceivedHttpError: " + request.getUrl() + " " + errorResponse.getStatusCode());
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                LogUtils.e("onRenderProcessGone: didCrash=" + detail.didCrash() + " rendererPriority="
+                        + detail.rendererPriorityAtExit());
+                return true;
             }
         });
+        webView.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                LogUtils.i("console: " + message.messageLevel() + " " + message.message()
+                        + " @" + message.lineNumber());
+                return true;
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                webViewProgress = newProgress;
+                LogUtils.i("progress: " + newProgress);
+            }
+        });
+        final String homeUrl = "http://127.0.0.1:" + ConfigUtils.getHttpManagerPort() + "/home";
+        // A WebView that has never been laid out has no surface yet, and Chromium refuses to spawn
+        // its renderer for it: the load then sits at progress 10 forever. Post the load so it runs
+        // after the first layout pass, and keep a watchdog that reloads if the page never commits.
+        webView.post(new Runnable() {
+            @Override
+            public void run() {
+                webView.loadUrl(homeUrl);
+            }
+        });
+        startWebViewWatchdog(homeUrl);
+    }
+
+    private void startWebViewWatchdog(final String homeUrl) {
+        final WebView webView = (WebView) findViewById(R.id.webView);
+        webViewProgress = 0;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isReady == false) {
+                    return;
+                }
+                if (webViewProgress >= 100) {
+                    return;
+                }
+                LogUtils.e("webview stalled at progress " + webViewProgress + ", reloading " + homeUrl);
+                webView.loadUrl(homeUrl);
+            }
+        }, 12000);
     }
 
     @Override
@@ -411,6 +584,10 @@ public class MainActivity extends Activity implements
         displayNotification(this, _(R.string.status_ready));
         findViewById(R.id.progressBar).setVisibility(View.GONE);
         loadWebView();
+        // The page is what the user came for, so go straight to it. Showing the hint and the
+        // "open more features" button here left them floating on top of the web view, because
+        // nothing hid them again on this code path.
+        showWebView();
         checkUpdate();
     }
 
