@@ -236,6 +236,8 @@ public class LaunchService extends IntentService {
             put("FQROUTER_VERSION", getMyVersion(LaunchService.this));
         }};
         env.putAll(ShellUtils.pythonEnv());
+        env.put("FQROUTER_LOCAL_IP", getLocalIpAddress(LaunchService.this));
+        env.put("FQROUTER_APN_NAME", getApnName());
         if (isVpnMode) {
             Process process = ShellUtils.executeNoWait(env, ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "sh");
             OutputStreamWriter stdin = new OutputStreamWriter(process.getOutputStream());
@@ -269,6 +271,44 @@ public class LaunchService extends IntentService {
                         Deployer.MANAGER_MAIN_PY.getAbsolutePath() +
                         " run > /data/data/fq.router2/log/current-python.log 2>&1");
             }
+        }
+    }
+
+    /**
+     * Local IPv4 address of the interface that currently carries the default route.
+     *
+     * Android 14 denies every way a plain app process can enumerate interfaces:
+     * socket.if_nameindex() returns EACCES, /proc/net/dev and /sys/class/net are
+     * unreadable, and /system/bin/ip cannot bind a netlink socket. Only the Java
+     * ConnectivityManager is allowed, so the manager process receives the answer
+     * through the environment instead of computing it itself.
+     */
+    public static String getLocalIpAddress(Context context) {
+        try {
+            ConnectivityManager conManager =
+                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInfo ni = conManager.getActiveNetworkInfo();
+            if (null == ni) {
+                return "";
+            }
+            android.net.Network activeNetwork = conManager.getActiveNetwork();
+            if (null == activeNetwork) {
+                return "";
+            }
+            android.net.LinkProperties lp = conManager.getLinkProperties(activeNetwork);
+            if (null == lp) {
+                return "";
+            }
+            for (android.net.LinkAddress linkAddress : lp.getLinkAddresses()) {
+                String ip = linkAddress.getAddress().getHostAddress();
+                if (null != ip && ip.indexOf('.') >= 0 && !ip.startsWith("127.")) {
+                    return ip;
+                }
+            }
+            return "";
+        } catch (Exception e) {
+            LogUtils.e("failed to get local ip address", e);
+            return "";
         }
     }
 

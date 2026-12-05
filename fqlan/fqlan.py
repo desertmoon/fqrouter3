@@ -635,6 +635,16 @@ def get_ip_of_interface(interface):
 
 
 def get_default_interface_ip():
+    """Local IPv4 address of the interface carrying the default route.
+
+    Android 14 blocks every in-process way of finding this out: if_nameindex()
+    returns EACCES, /proc/net/dev and /sys/class/net are unreadable, and the
+    system ip binary cannot bind a netlink socket. The java side therefore
+    resolves it through ConnectivityManager and passes it in the environment.
+    """
+    inherited = os.environ.get('FQROUTER_LOCAL_IP')
+    if inherited:
+        return inherited
     return get_ip_of_interface(get_default_interface())
 
 
