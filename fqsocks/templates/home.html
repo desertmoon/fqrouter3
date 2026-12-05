@@ -106,8 +106,8 @@
         .bs-sidebar .nav > li > a {
             display: block;
             color: #716b7a;
-            padding: 5px 20px;
-            font-size: 20px;
+            padding: 4px 16px;
+            font-size: 14px;
         }
         .bs-sidebar .nav > li > a:hover,
         .bs-sidebar .nav > li > a:focus {
@@ -206,6 +206,43 @@
             margin-right: 8px;
         }
 
+        /* This page is read on a phone, where Bootstrap's desktop scale
+           (14px body, 24px headings) renders much too large and only a
+           fraction of a section fits on screen. Trim it so more is visible
+           without pinching. */
+        body {
+            font-size: 12px;
+            line-height: 1.4;
+        }
+        h1, .h1 { font-size: 17px; }
+        h2, .h2 { font-size: 15px; }
+        h3, .h3 { font-size: 14px; }
+        h4, .h4 { font-size: 12px; }
+        h5, .h5 { font-size: 12px; }
+        .lead { font-size: 12px; }
+        .table > thead > tr > th,
+        .table > tbody > tr > td { font-size: 12px; }
+        .btn { font-size: 12px; padding: 4px 9px; }
+        .form-control { font-size: 12px; height: 28px; padding: 3px 8px; }
+        .modal-title { font-size: 14px; }
+        .label { font-size: 11px; padding: 2px 6px; }
+        .list-group-item { padding: 6px 10px; }
+        .nav > li > a { padding-top: 3px; padding-bottom: 3px; }
+        /* The pinned default is marked with a filled star and a tinted row so
+           the list reads as "this one answers first" without a legend. */
+        #proxies tr.default-proxy > td { background-color: #fcf8e3; }
+        #proxies .proxy-default { padding: 1px 5px; margin-left: 2px; color: #bbb; }
+        #proxies .proxy-default.active { color: #f0ad4e; }
+        #proxies .proxy-default .glyphicon { font-size: 11px; }
+        /* The proxy list is the densest screen in the app: 20+ rows of names
+           and rates, so it gets its own, smaller type scale than the rest. */
+        #proxies > tbody > tr > td { font-size: 10px; padding: 2px 4px; }
+        #proxies > thead > tr > th { font-size: 10px; padding: 2px 4px; }
+        #proxies > tbody > tr > td > button.proxy {
+            font-size: 10px; padding: 1px 4px; line-height: 1.3; max-width: 100%;
+            white-space: normal; text-align: left;
+        }
+
     </style>
 </head>
 <body>
@@ -276,7 +313,7 @@
             """) }}
             <a target="_blank" href="http://127.0.0.1:{{ httpd.LISTEN_PORT }}">{{ _('open it in browser','在浏览器中打开') }}</a>
             <div style="margin-top: 8px;">
-                <label class="label label-info" style="font-size: 16px; ">
+                <label class="label label-info" style="font-size: 12px; ">
                     {% if default_interface_ip %}
                     http://{{ default_interface_ip }}:{{ httpd.LISTEN_PORT }}
                     {% else %}
@@ -443,37 +480,37 @@
             <ul class="list-group" style="margin-top: 8px; margin-bottom: 0;" id="http-gateway-info">
                 <li class="list-group-item">
                     <label class="label label-default list-group-item-caption">HTTP</label>
-                    <label class="label label-info on hide" style="font-size: 16px;">
+                    <label class="label label-info on hide" style="font-size: 12px;">
                         {% if default_interface_ip %}
                         {{ default_interface_ip }}:{{ http_gateway.LISTEN_PORT }}
                         {% else %}
                         {{ _('Network Disconnected', '无网络') }}
                         {% endif %}
                     </label>
-                    <label class="label label-info off" style="font-size: 16px;">
+                    <label class="label label-info off" style="font-size: 12px;">
                         {{ _('Please turn on the switch', '请先打开开关') }}
                     </label>
                 </li>
                 <li class="list-group-item">
                     <label class="label label-default list-group-item-caption">PAC</label>
-                    <label class="label label-info on hide" style="font-size: 16px;">
+                    <label class="label label-info on hide" style="font-size: 12px;">
                         {% if default_interface_ip %}
                         http://{{ default_interface_ip }}:{{ http_gateway.LISTEN_PORT }}
                         {% else %}
                         {{ _('Network Disconnected', '无网络') }}
                         {% endif %}
                     </label>
-                    <label class="label label-info off" style="font-size: 16px;">
+                    <label class="label label-info off" style="font-size: 12px;">
                         {{ _('Please turn on the switch', '请先打开开关') }}
                     </label>
                 </li>
                 {% if is_root %}
                 <li class="list-group-item">
                     <label class="label label-default list-group-item-caption">{{ _('UPNP', '外网') }}</label>
-                    <label class="on hide" style="font-size: 16px;">
+                    <label class="on hide" style="font-size: 12px;">
                         <button class="btn btn-default" id="config-upnp">{{ _('Want to use fqrouter anytime anywhere?', '想要随时随地使用fqrouter？') }}</button>
                     </label>
-                    <label class="label label-info off" style="font-size: 16px;">
+                    <label class="label label-info off" style="font-size: 12px;">
                         {{ _('Please turn on the switch', '请先打开开关') }}
                     </label>
                 </li>
@@ -1266,12 +1303,12 @@
                         <label >{{ _('Access Via', '访问方式') }}</label>
                         <li class="list-group-item">
                             <label class="label label-default list-group-item-caption">HTTP</label>
-                            <label class="label label-info" style="font-size: 16px;" id="external-http">
+                            <label class="label label-info" style="font-size: 12px;" id="external-http">
                             </label>
                         </li>
                         <li class="list-group-item">
                             <label class="label label-default list-group-item-caption">PAC</label>
-                            <label class="label label-info" style="font-size: 16px;" id="external-pac">
+                            <label class="label label-info" style="font-size: 12px;" id="external-pac">
                             </label>
                         </li>
                     </div>
