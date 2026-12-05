@@ -475,9 +475,13 @@ def analyze_protocol(peeked_data):
 def parse_sni_domain(data):
     domain = ''
     try:
-        # extrace SNI from ClientHello packet, quick and dirty.
+        # Extract SNI from a ClientHello, quick and dirty. The character class
+        # must include the hyphen: YouTube serves video from hosts like
+        # rr1---sn-npoeenek.googlevideo.com, and dropping those characters
+        # leaves no match at all, so the name is lost and the connection is
+        # then forwarded to an IP that came from the local (poisoned) resolver.
         domain = next(m.group(2).decode('utf-8', 'replace')
-                      for m in re.finditer(rb'\x00\x00(.)([\w\.]{4,255})', data)
+                      for m in re.finditer(rb'\x00\x00(.)([\w\.\-]{4,255})', data)
                       if ord(m.group(1)) == len(m.group(2)))
     except StopIteration:
         pass
