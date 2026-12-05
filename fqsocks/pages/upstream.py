@@ -38,6 +38,7 @@ def handle_refresh_proxies(environ, start_response):
 @httpd.http_handler('GET', 'proxies')
 def handle_list_proxies(environ, start_response):
     start_response(httplib.OK, [('Content-Type', 'text/html')])
+    default_proxy_id = config_file.read_config().get('default_proxy_id')
     proxies_counters = {}
     for counter in stat.counters:
         proxies_counters.setdefault(counter.proxy.public_name, []).append(counter)
@@ -79,8 +80,14 @@ def handle_list_proxies(environ, start_response):
         if not proxy_public_name:
             continue
         if proxy_public_name in proxies_stats:
-            proxies_stats[proxy_public_name]['died'] = proxies_stats[proxy_public_name].get('died', False) or proxy.died
-            proxies_stats[proxy_public_name]['proxy_id'] = proxy.proxy_id
+            row = proxies_stats[proxy_public_name]
+            row['died'] = row.get('died', False) or proxy.died
+            # Two subscriptions can carry the same node name. The row is keyed
+            # by name, so keep whichever id is pinned instead of letting the
+            # last proxy win -- otherwise the star looks unset for the very
+            # node the user pinned.
+            if not row.get('proxy_id') or proxy.proxy_id == default_proxy_id:
+                row['proxy_id'] = proxy.proxy_id
         else:
             proxies_stats[proxy_public_name] = {
                 'proxy_id': proxy.proxy_id,
@@ -96,7 +103,26 @@ def handle_list_proxies(environ, start_response):
             }
     with open(PROXIES_HTML_FILE) as f:
         template = jinja2.Template(f.read())
-    return [template.render(proxies_stats=proxies_stats).encode('utf8')]
+    return [template.render(proxies_stats=order_proxies_stats(proxies_stats, default_proxy_id),
+                            default_proxy_id=default_proxy_id,
+                            _=environ['select_text']).encode('utf8')]
+
+
+def order_proxies_stats(proxies_stats, default_proxy_id):
+    """Put the pinned default first, keep the rest in name order.
+
+    The table is rendered from this dict, and dicts keep insertion order, so
+    re-inserting is enough -- no template sorting needed.
+    """
+    ordered = {}
+    if default_proxy_id:
+        for name, stats in proxies_stats.items():
+            if stats.get('proxy_id') == default_proxy_id:
+                ordered[name] = stats
+    for name, stats in proxies_stats.items():
+        if name not in ordered:
+            ordered[name] = stats
+    return ordered
 
 
 def enable_proxies():
@@ -715,10 +741,43 @@ def handle_get_proxy(environ, start_response):
     proxy_id = environ['REQUEST_ARGUMENTS']['proxy_id'].value
     def apply(config):
         config['private_servers'].pop(proxy_id, None)
+        # A deleted server must not stay pinned, or every connection would
+        # spend its first attempt looking for a proxy that no longer exists.
+        if config.get('default_proxy_id') == proxy_id:
+            config['default_proxy_id'] = None
 
     config_file.update_config(apply)
+    if proxy_client.default_proxy_id == proxy_id:
+        proxy_client.default_proxy_id = None
     disable_proxies()
     enable_proxies()
+    start_response(httplib.OK, [('Content-Type', 'text/plain')])
+    return []
+
+
+@httpd.http_handler('POST', 'proxies/default')
+def handle_set_default_proxy(environ, start_response):
+    """Pin one server as the default, or clear the pin with an empty id."""
+    proxy_id = (environ['REQUEST_ARGUMENTS']['proxy_id'].value or '').strip()
+    if proxy_id:
+        config = config_file.read_config()
+        if proxy_id not in config['private_servers']:
+            start_response(httplib.OK, [('Content-Type', 'text/plain; charset=utf-8')])
+            return [environ['select_text']('Proxy not found', '找不到该代理')]
+        config_file.update_config(default_proxy_id=proxy_id)
+        proxy_client.default_proxy_id = proxy_id
+        LOGGER.info('default proxy set to %s' % proxy_id)
+    else:
+        config_file.update_config(default_proxy_id=None)
+        proxy_client.default_proxy_id = None
+        LOGGER.info('default proxy cleared')
+    # The pin decides which proxy answers next, so cached per-destination
+    # choices made under the old setting have to go.
+    proxy_client.preferred_proxies.clear()
+    # Same reason, for the exit-IP panel: it would otherwise keep showing the
+    # address of the server the user just stopped preferring.
+    from . import home
+    home.invalidate_ip_sb()
     start_response(httplib.OK, [('Content-Type', 'text/plain')])
     return []
 

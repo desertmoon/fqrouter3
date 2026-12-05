@@ -1,11 +1,20 @@
 {% for proxy_public_name, proxy_stats in proxies_stats.items() %}
     {% if not (proxy_stats.died and 'Public' in proxy_public_name) %}
-<tr>
+    {% set is_default = proxy_stats['proxy_id'] and proxy_stats['proxy_id'] == default_proxy_id %}
+<tr class="{{ 'default-proxy' if is_default else '' }}">
     <td>
         <button type="button" class="btn btn-xs {{ 'btn-danger' if proxy_stats.died else 'btn-success' }} proxy"
                 data-proxy-id="{{ proxy_stats['proxy_id'] or '' }}">
             {{ proxy_public_name }}
         </button>
+        {% if proxy_stats['proxy_id'] %}
+        <button type="button" class="btn btn-xs btn-default proxy-default{{ ' active' if is_default else '' }}"
+                data-proxy-id="{{ proxy_stats['proxy_id'] }}"
+                title="{{ _('use as default', '设为默认') }}"
+                aria-pressed="{{ 'true' if is_default else 'false' }}">
+            <span class="glyphicon glyphicon-star{{ '' if is_default else '-empty' }}"></span>
+        </button>
+        {% endif %}
     </td>
     <td class="rx-speed" data-sort="{{ proxy_stats.rx_speed_value }}">{{ proxy_stats.rx_speed_label }}</td>
     <td data-sort="{{ proxy_stats.rx_bytes_value }}">{{ proxy_stats.rx_bytes_label }}</td>

@@ -22,6 +22,10 @@ def DEFAULT_CONFIG():
         # connection through the tunnel, so it has to stay off.
         'hosted_domain_enabled': False,
         'prefers_private_proxy': False,
+        # The server the user pinned as the default in the proxy list. Every
+        # new connection tries it first; the picker only falls back to the
+        # measured-latency pool when it is dead or already tried.
+        'default_proxy_id': None,
         'http_manager': {
             'enabled': True,
             'ip': '',

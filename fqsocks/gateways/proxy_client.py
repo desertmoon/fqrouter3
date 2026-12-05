@@ -57,6 +57,8 @@ last_http_get_proxy_id = None
 
 proxies = []
 dns_polluted_at = 0
+# Server pinned by the user as the default; None means "pick by latency".
+default_proxy_id = None
 china_shortcut_enabled = True
 direct_access_enabled = True
 tcp_scrambler_enabled = True
@@ -549,6 +551,13 @@ def _pick_proxy_supports(client, picks_public=None):
         if False is not picks_public and (goagent_public_servers_enabled or ss_public_servers_enabled):
             gevent.spawn(refresh_proxies)
         return None
+    # A server the user pinned wins outright: the point of pinning is that the
+    # choice stops moving, so latency measurement must not override it. It is
+    # only skipped when it is dead or already tried, both filtered above.
+    if default_proxy_id:
+        for proxy in supported_proxies:
+            if proxy.proxy_id == default_proxy_id:
+                return proxy
     prioritized_proxies = {}
     for proxy in supported_proxies:
         prioritized_proxies.setdefault(proxy.priority, []).append(proxy)
@@ -879,6 +888,24 @@ def http_get_via_proxy(url, timeout=25):
     if not candidates:
         raise IOError('no proxy available')
 
+    # A pinned default server answers this lookup too. The panel exists to show
+    # "where do I come out now", so racing by latency would report some other
+    # node's address right after the user picked one. Try the pin alone first
+    # and fall back to the race only when it is actually broken.
+    global last_http_get_proxy_id
+    if default_proxy_id:
+        for proxy in candidates:
+            if getattr(proxy, 'proxy_id', None) == default_proxy_id:
+                try:
+                    body = http_get_once(proxy, parsed.scheme, host, port, path, timeout)
+                    last_http_get_proxy_id = default_proxy_id
+                    return body
+                except Exception as e:
+                    if hasattr(proxy, 'record_latency'):
+                        proxy.record_latency(10)
+                    LOGGER.info('http_get_via_proxy %s via pinned %s failed: %s' % (url, proxy, e))
+                break
+
     # A proxy nobody has measured yet reports latency 0.0, which sorts *ahead*
     # of every measured one. Prefer measured-and-alive, and put whatever
     # answered last time at the very front so the common case is a single race.
@@ -889,7 +916,6 @@ def http_get_via_proxy(url, timeout=25):
     candidates.sort(key=rank)
     candidates = candidates[:HTTP_GET_MAX_CANDIDATES]
 
-    global last_http_get_proxy_id
     owner = {}
     greenlets = []
     for proxy in candidates:

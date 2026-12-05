@@ -538,7 +538,7 @@
     <hr/>
     <div class="row">
         <div class="col-xs-12">
-            <iframe style="width: 100%; height: 150px;" frameBorder="0" scrolling="no"
+            <iframe id="exit-ip" style="width: 100%; height: 150px;" frameBorder="0" scrolling="no"
                     src="/notice?_t={{ now }}">
             </iframe>
         </div>
@@ -1348,6 +1348,17 @@
             });
         }
 
+        // The exit-IP panel lives in its own iframe and only queries once when
+        // it loads, so switching the default server would leave the old
+        // address on screen. Reloading the frame re-runs its lookup.
+        function refreshExitIp() {
+            var frame = document.getElementById('exit-ip');
+            if (!frame) {
+                return;
+            }
+            frame.src = '/notice?_t=' + new Date().getTime();
+        }
+
         function selectedProxyType(proxyType) {
             $('#proxy-dialog [name=proxy_type]').val(proxyType);
             $('#proxy-dialog .alert').addClass('hide');
@@ -1386,6 +1397,21 @@
             } else {
                 $('#proxies-dialog').modal('show');
             }
+        });
+
+        $('#proxies').on('click', 'button.proxy-default', function() {
+            var proxyId = $(this).data('proxyId');
+            var isDefault = $(this).hasClass('active');
+            // Tapping the star of the current default clears it, so the picker
+            // goes back to choosing by measured latency.
+            $.post('/proxies/default', {proxy_id: isDefault ? '' : proxyId}, function(error) {
+                if (error) {
+                    bootbox.alert(error);
+                    return;
+                }
+                refreshProxyList();
+                refreshExitIp();
+            });
         });
 
         $('#goagent-public-servers-switch').on('switch-change', function (e, data) {
