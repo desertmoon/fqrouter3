@@ -12,3 +12,9 @@ android/dex/
 *.pyc
 __pycache__/
 .idea/
+
+# android/lib/arm64-v8a holds the three ELFs that must live in nativeLibraryDir
+# (see android/BUILD.md). Two are Termux binaries unpacked from the payload and
+# the third is built from fqrouter/proxy-tools, so they are assembled locally
+# rather than tracked: 30MB of binary would dominate the repository.
+android/lib/

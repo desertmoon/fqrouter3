@@ -26,8 +26,8 @@ public class ManagerProcess {
             }
         }
         LogUtils.i("killall python");
-        if (new File("/data/data/fq.router2/busybox").exists()) {
-            ShellUtils.sudo("/data/data/fq.router2/busybox", "killall", "python");
+        if (ShellUtils.BUSYBOX_FILE.exists()) {
+            ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "killall", "python");
         } else {
             ShellUtils.sudo(ShellUtils.findCommand("killall"), "python");
         }
@@ -40,8 +40,8 @@ public class ManagerProcess {
             }
         }
         LogUtils.e("killall python by force");
-        if (new File("/data/data/fq.router2/busybox").exists()) {
-            ShellUtils.sudo("/data/data/fq.router2/busybox", "killall", "-KILL", "python");
+        if (ShellUtils.BUSYBOX_FILE.exists()) {
+            ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "killall", "-KILL", "python");
         } else {
             ShellUtils.sudo(ShellUtils.findCommand("killall"), "-KILL", "python");
         }
@@ -50,8 +50,8 @@ public class ManagerProcess {
     public static boolean exists() {
         try {
             String output;
-            if (new File("/data/data/fq.router2/busybox").exists()) {
-                output = ShellUtils.sudo("/data/data/fq.router2/busybox", "killall", "-0", "python");
+            if (ShellUtils.BUSYBOX_FILE.exists()) {
+                output = ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "killall", "-0", "python");
             } else {
                 output = ShellUtils.sudo(ShellUtils.findCommand("killall"), "-0", "python");
             }
@@ -83,7 +83,7 @@ public class ManagerProcess {
         try {
             String output = ShellUtils.sudo(ShellUtils.pythonEnv(), Deployer.PYTHON_LAUNCHER +
                     " -c \"import subprocess; print(subprocess.check_output(['" +
-                    ShellUtils.BUSYBOX_FILE.getCanonicalPath() + "', 'echo', 'hello']))\"").trim();
+                    ShellUtils.BUSYBOX_FILE.getAbsolutePath() + "', 'echo', 'hello']))\"").trim();
             LogUtils.i("get run mode: " + output);
             if (output.contains("Permission denied")) {
                 IOUtils.writeToFile(runModeCacheFile, "wrong output: " + output);

@@ -10,6 +10,7 @@ import fq.router2.R;
 import fq.router2.utils.IOUtils;
 import fq.router2.utils.LogUtils;
 import fq.router2.utils.LoggedBroadcastReceiver;
+import fq.router2.utils.Receivers;
 import fq.router2.utils.ShellUtils;
 
 import java.io.File;
@@ -27,7 +28,7 @@ public class HandleAlertIntent extends Intent {
 
     public static void register(final Handler handler) {
         Context context = handler.getBaseContext();
-        context.registerReceiver(new LoggedBroadcastReceiver() {
+        Receivers.register(context, new LoggedBroadcastReceiver() {
             @Override
             protected void handle(Context context, Intent intent) {
                 String alertType = intent.getStringExtra("alertType");
@@ -58,9 +59,9 @@ public class HandleAlertIntent extends Intent {
                             @Override
                             public void run() {
                                 try {
-                                    ShellUtils.sudo(ShellUtils.BUSYBOX_FILE + " mount -o remount,rw /system");
-                                    ShellUtils.sudo(ShellUtils.BUSYBOX_FILE + " rm /system/etc/hosts");
-                                    ShellUtils.sudo(ShellUtils.BUSYBOX_FILE + " mount -o remount,ro /system");
+                                    ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath() + " mount -o remount,rw /system");
+                                    ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath() + " rm /system/etc/hosts");
+                                    ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath() + " mount -o remount,ro /system");
                                 } catch (Exception e) {
                                     LogUtils.e("failed to delete hosts file", e);
                                 }

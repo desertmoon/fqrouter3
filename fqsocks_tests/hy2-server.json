@@ -1,0 +1,13 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.0.0.1", "port": 18444, "protocol": "hysteria",
+    "settings": {"version": 2, "clients": [{"auth": "testpass"}]},
+    "streamSettings": {
+      "network": "hysteria", "security": "tls",
+      "tlsSettings": {"alpn": ["h3"], "certificates": [{"certificateFile": "/Users/huangliang/Documents/ADB/fqrouter3/fqsocks_tests/cert.pem", "keyFile": "/Users/huangliang/Documents/ADB/fqrouter3/fqsocks_tests/key.pem"}]},
+      "hysteriaSettings": {"version": 2}
+    }
+  }],
+  "outbounds": [{"protocol": "freedom"}]
+}

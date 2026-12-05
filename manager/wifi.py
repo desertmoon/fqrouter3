@@ -34,12 +34,13 @@ IW_PATH = '/data/data/fq.router2/wifi-tools/iw'
 HOSTAPD_PATH = '/data/data/fq.router2/wifi-tools/hostapd'
 IWLIST_PATH = '/data/data/fq.router2/wifi-tools/iwlist'
 DNSMASQ_PATH = '/data/data/fq.router2/wifi-tools/dnsmasq'
-KILLALL_PATH = '/data/data/fq.router2/busybox killall'
-IFCONFIG_PATH = '/data/data/fq.router2/busybox ifconfig'
-IP_PATH = '/data/data/fq.router2/busybox ip'
-CP_PATH = '/data/data/fq.router2/busybox cp'
-SH_PATH = '/data/data/fq.router2/busybox sh'
-WHICH_PATH = '/data/data/fq.router2/busybox which'
+BUSYBOX_PATH = os.environ.get('FQROUTER_BUSYBOX') or '/data/data/fq.router2/busybox'
+KILLALL_PATH = BUSYBOX_PATH + ' killall'
+IFCONFIG_PATH = BUSYBOX_PATH + ' ifconfig'
+IP_PATH = BUSYBOX_PATH + ' ip'
+CP_PATH = BUSYBOX_PATH + ' cp'
+SH_PATH = BUSYBOX_PATH + ' sh'
+WHICH_PATH = BUSYBOX_PATH + ' which'
 FQROUTER_HOSTAPD_CONF_PATH = '/data/data/fq.router2/hostapd.conf'
 CHANNELS = {
     '2412': 1, '2417': 2, '2422': 3, '2427': 4, '2432': 5, '2437': 6, '2442': 7,
@@ -161,7 +162,7 @@ def backup_config_file(src, dst):
         if os.path.exists(dst):
             return
         if shell.USE_SU:
-            content = shell_execute('/data/data/fq.router2/busybox cat %s' % src)
+            content = shell_execute(BUSYBOX_PATH + ' cat %s' % src)
         else:
             with open(src) as f:
                 content = f.read()
@@ -213,7 +214,7 @@ def dump_wifi_status():
                     if 'supplicant' in cmdline:
                         LOGGER.info('pid %s: %s' % (pid, cmdline))
                         try:
-                            shell_execute('/data/data/fq.router2/busybox ls -a -l /proc/%s/cwd' % pid)
+                            shell_execute(BUSYBOX_PATH + ' ls -a -l /proc/%s/cwd' % pid)
                         except:
                             LOGGER.exception('failed to dump supplicant working directory')
                         dump_wpa_supplicant(cmdline)
@@ -682,7 +683,7 @@ def setup_network_interface_ip(iface, ip, netmask):
 def enable_ipv4_forward():
     LOGGER.info('enable ipv4 forward')
     if shell.USE_SU:
-        shell_execute('/data/data/fq.router2/busybox echo 1 > /proc/sys/net/ipv4/ip_forward')
+        shell_execute(BUSYBOX_PATH + ' echo 1 > /proc/sys/net/ipv4/ip_forward')
     else:
         with open('/proc/sys/net/ipv4/ip_forward', 'w') as f:
             f.write('1')
@@ -903,7 +904,7 @@ def get_p2p_supplicant_control_socket_dir():
 
 def get_wpa_supplicant_control_socket_dir(conf_path=WPA_SUPPLICANT_CONF_PATH):
     if shell.USE_SU:
-        content = shell_execute('/data/data/fq.router2/busybox cat %s' % conf_path)
+        content = shell_execute(BUSYBOX_PATH + ' cat %s' % conf_path)
         return parse_wpa_supplicant_conf(content)
     try:
         if not os.path.exists(conf_path):

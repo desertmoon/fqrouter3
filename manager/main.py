@@ -153,8 +153,8 @@ def run():
     args = [
         '--log-level', 'INFO',
         '--log-file', '/data/data/fq.router2/log/fqsocks.log',
-        '--ifconfig-command', '/data/data/fq.router2/busybox',
-        '--ip-command', '/data/data/fq.router2/busybox',
+        '--ifconfig-command', shell.BUSYBOX_PATH,
+        '--ip-command', shell.BUSYBOX_PATH,
         '--outbound-ip', '10.1.2.3',
         '--tcp-gateway-listen', '10.1.2.3:12345',
         '--dns-server-listen', '10.1.2.3:12345']

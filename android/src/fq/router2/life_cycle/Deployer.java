@@ -6,6 +6,7 @@ import fq.router2.R;
 import fq.router2.feedback.HandleAlertIntent;
 import fq.router2.utils.IOUtils;
 import fq.router2.utils.LogUtils;
+import fq.router2.utils.NativeBin;
 import fq.router2.utils.ShellUtils;
 
 import java.io.File;
@@ -36,11 +37,12 @@ public class Deployer {
 
     public String deploy() {
         LogUtils.i("Deploying payload");
+        NativeBin.init(context);
+        NativeBin.install();
         try {
             copyBusybox();
-            makeExecutable(ShellUtils.BUSYBOX_FILE);
         } catch (Exception e) {
-            return logFatalError("failed to copy busybox", e);
+            return logFatalError("failed to install native binaries", e);
         }
         boolean foundPayloadUpdate;
         try {
@@ -65,7 +67,6 @@ public class Deployer {
         context.sendBroadcast(new LaunchingIntent(_(R.string.status_copy_files), 35));
         try {
             copyBusybox();
-            makeExecutable(ShellUtils.BUSYBOX_FILE);
             copyPayloadZip();
         } catch (Exception e) {
             return logFatalError("failed to copy payload.zip", e);
@@ -140,7 +141,7 @@ public class Deployer {
             deleteDirectory(ShellUtils.DATA_DIR + "/proxy-tools");
             deleteDirectory(ShellUtils.DATA_DIR + "/manager");
             deleteDirectory(ShellUtils.DATA_DIR + "/payload.zip");
-            new File("/data/data/fq.router2/busybox").delete();
+            ShellUtils.BUSYBOX_FILE.delete();
         }
     }
 
@@ -177,7 +178,9 @@ public class Deployer {
             LogUtils.i("skip copy payload.zip as it already exists");
             return;
         }
-        if (PYTHON_DIR.exists()) {
+        // MANAGER_DIR, not PYTHON_DIR: NativeBin.install() creates python/bin for its symlinks
+        // before the payload is unpacked, so PYTHON_DIR is not a reliable "already unzipped" mark
+        if (MANAGER_DIR.exists()) {
             LogUtils.i("skip copy payload.zip as it has already been unzipped");
             return;
         }
@@ -197,48 +200,41 @@ public class Deployer {
         LogUtils.i("successfully copied payload.zip");
     }
 
+    /**
+     * busybox now ships as lib/arm64-v8a/libfqbusybox.so so that Android installs it into the
+     * native library directory, the only place SELinux still allows an app to execve from.
+     * We only create the symlink at the historical path.
+     */
     private void copyBusybox() throws Exception {
-        if (ShellUtils.BUSYBOX_FILE.exists()) {
-            LogUtils.i("skip copy busybox as it already exists");
-            return;
+        NativeBin.install();
+        if (!ShellUtils.BUSYBOX_FILE.exists()) {
+            throw new Exception("busybox symlink is missing: " + ShellUtils.BUSYBOX_FILE);
         }
-        LogUtils.i("copying busybox to data directory");
-        InputStream inputStream = context.getAssets().open("busybox");
-        try {
-            OutputStream outputStream = new FileOutputStream(ShellUtils.BUSYBOX_FILE);
-            try {
-                IOUtils.copy(inputStream, outputStream);
-            } finally {
-                outputStream.close();
-            }
-        } finally {
-            inputStream.close();
-        }
-        LogUtils.i("successfully copied busybox");
+        LogUtils.i("busybox is available at " + ShellUtils.BUSYBOX_FILE);
     }
 
     private void unzipPayloadZip() throws Exception {
-        if (PYTHON_DIR.exists()) {
+        if (MANAGER_DIR.exists()) {
             LogUtils.i("skip unzip payload.zip as it has already been unzipped");
             return;
         }
         LogUtils.i("unzipping payload.zip");
         try {
             Process process = Runtime.getRuntime().exec(
-                    ShellUtils.BUSYBOX_FILE + " unzip -o -q payload.zip", new String[0], ShellUtils.DATA_DIR);
+                    ShellUtils.BUSYBOX_FILE.getAbsolutePath() + " unzip -o -q payload.zip", new String[0], ShellUtils.DATA_DIR);
             try {
                 ShellUtils.waitFor("unzip", process);
             } catch (Exception e) {
                 LogUtils.e("unzip failed", e);
                 Thread.sleep(3000);
                 process = Runtime.getRuntime().exec(
-                        ShellUtils.BUSYBOX_FILE + " unzip -o -q payload.zip", new String[0], ShellUtils.DATA_DIR);
+                        ShellUtils.BUSYBOX_FILE.getAbsolutePath() + " unzip -o -q payload.zip", new String[0], ShellUtils.DATA_DIR);
                 ShellUtils.waitFor("unzip", process);
             }
         } catch (Exception e) {
             LogUtils.e("busybox unzip failed entirely", e);
         }
-        if (!PYTHON_DIR.exists()) {
+        if (!MANAGER_DIR.exists()) {
             LogUtils.i("falling back to java unzip");
             javaUnzipPayload();
         }
@@ -303,7 +299,7 @@ public class Deployer {
         if (!shouldLinkLibs()) {
             return;
         }
-        ShellUtils.sudo("/data/data/fq.router2/busybox", "mount", "-o", "remount,rw", "/system");
+        ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "mount", "-o", "remount,rw", "/system");
         try {
             File[] files = new File(PYTHON_DIR, "lib").listFiles();
             if (files == null) {
@@ -318,12 +314,12 @@ public class Deployer {
                         } catch (Exception e) {
                             // ignore
                         }
-                        ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getCanonicalPath(), "ln", "-s", file.getCanonicalPath(), targetPath);
+                        ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "ln", "-s", file.getCanonicalPath(), targetPath);
                     }
                 }
             }
         } finally {
-            ShellUtils.sudo("/data/data/fq.router2/busybox", "mount", "-o", "remount,ro", "/system");
+            ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "mount", "-o", "remount,ro", "/system");
         }
     }
 
@@ -387,6 +383,10 @@ public class Deployer {
     }
 
     private void makeExecutable(File file) throws Exception {
+        if (NativeBin.isSymlink(file)) {
+            // points into nativeLibraryDir, which is already executable and read-only
+            return;
+        }
         try {
             Method setExecutableMethod = File.class.getMethod("setExecutable", boolean.class, boolean.class);
             if ((Boolean) setExecutableMethod.invoke(file, true, true)) {
@@ -396,7 +396,7 @@ public class Deployer {
                 ShellUtils.sudo(ShellUtils.findCommand("chmod"), "0700", file.getCanonicalPath());
             }
         } catch (NoSuchMethodException e) {
-            ShellUtils.execute("/data/data/fq.router2/busybox", "chmod", "0700", file.getAbsolutePath());
+            ShellUtils.execute(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "chmod", "0700", file.getAbsolutePath());
             LogUtils.i("successfully made " + file.getName() + " executable");
         }
     }

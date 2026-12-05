@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import fq.router2.utils.LoggedBroadcastReceiver;
+import fq.router2.utils.Receivers;
 
 public class DownloadingIntent extends Intent {
     private final static String ACTION_DOWNLOADING = "Downloading";
@@ -16,7 +17,7 @@ public class DownloadingIntent extends Intent {
     }
 
     public static void register(final Handler handler) {
-        handler.getBaseContext().registerReceiver(new LoggedBroadcastReceiver() {
+        Receivers.register(handler.getBaseContext(), new LoggedBroadcastReceiver() {
             @Override
             protected void handle(Context context, Intent intent) {
                 handler.onDownloading(

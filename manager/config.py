@@ -41,8 +41,8 @@ def is_ipv4(server):
 
 def configure_fqsocks(args):
     args += ['--config-file', '/data/data/fq.router2/etc/fqsocks.json']
-    args += ['--ip-command', '/data/data/fq.router2/busybox']
-    args += ['--ifconfig-command', '/data/data/fq.router2/busybox']
+    args += ['--ip-command', shell.BUSYBOX_PATH]
+    args += ['--ifconfig-command', shell.BUSYBOX_PATH]
     args += ['--google-host', 'goagent-google-ip.fqrouter.com']
     args += ['--google-host', 'goagent-google-ip2.fqrouter.com']
     return args

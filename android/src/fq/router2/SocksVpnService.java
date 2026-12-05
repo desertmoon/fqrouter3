@@ -1,10 +1,12 @@
 package fq.router2;
 
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import fq.router2.feedback.HandleFatalErrorIntent;
 import fq.router2.life_cycle.ExitService;
@@ -53,7 +55,11 @@ public class SocksVpnService extends VpnService {
                 throw new RuntimeException("another VPN is still running");
             }
             Intent statusActivityIntent = new Intent(this, MainActivity.class);
-            PendingIntent pIntent = PendingIntent.getActivity(this, 0, statusActivityIntent, 0);
+            int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) {
+                pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pIntent = PendingIntent.getActivity(this, 0, statusActivityIntent, pendingFlags);
             tunPFD = new Builder()
                     .setConfigureIntent(pIntent)
                     .setSession("fqrouter2")
@@ -132,7 +138,7 @@ public class SocksVpnService extends VpnService {
             int count = 0;
             while (isRunning()) {
                 try {
-                    final LocalSocket fdSocket = fdServerSocket.accept();
+                    final LocalSocket fdSocket = serverSocket.accept();
                     executorService.submit(new Runnable() {
                         @Override
                         public void run() {

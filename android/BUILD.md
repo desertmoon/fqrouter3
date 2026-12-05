@@ -1,6 +1,6 @@
 # fqrouter3 Android arm64 构建说明
 
-构建产物：`fqrouter3-arm64-v3.0.0.apk`（包名 `fq.router2`，versionCode 300，minSdk 24 / targetSdk 28，仅 arm64-v8a）。
+构建产物：`fqrouter3-arm64-v3.2.3.apk`（包名 `fq.router2`，versionCode 323，minSdk 24 / targetSdk 34，仅 arm64-v8a）。
 
 ## 设计要点
 
@@ -21,13 +21,39 @@
   为消除"解压 payload 前 busybox 无法运行"的鸡生蛋问题，`Deployer` 增加：
   - `javaUnzipPayload()`：`ZipInputStream` 纯 Java 解压回退（busybox 失败时自动启用）；
   - `deleteRecursively()`：递归 Java 删除替代 `busybox rm -rf`（update 路径也无需 busybox）。
-- **payload.zip**（42MB，~2930 条目）：符号链接已解引用（Java 解压不重建符号链接，
+- **payload.zip**（33MB，~3038 条目）：符号链接已解引用（Java 解压不重建符号链接，
   `python/bin/python` 是完整 ELF 副本；`Deployer.makePayloadExecutable()` 负责补 exec 位）。
   布局：`python/`（运行时+stdlib+site-packages）、`manager/`、`fqsocks/`、`fqdns/`、`fqlan/`、
-  `fqting/`、`proxy-tools/fqproxy-helper`（arm64 Go sidecar，VLESS/HY2）、`wifi-tools/`（占位）。
+  `fqting/`、`proxy-tools/fqproxy-helper`（arm64 Go sidecar，VLESS/VMess/HY2）、`wifi-tools/`（占位）。
   运行时 `PYTHONPATH=/data/data/fq.router2:...`，因此 fqrouter3 代码包放在 payload 根。
-- **W^X**：targetSdk 28（<29）允许从 app 私有目录 execve 解出的 ELF（Android 10+ 限制 targetSdk≥29）。
-  代价：只能侧载，不能上 Play。
+- **W^X / targetSdk 34**：Android 10+ 只允许对 `apk_data_file`（即 `nativeLibraryDir`）执行
+  `execute_no_trans`，`app_data_file` 没有该权限且拒绝被 dontaudit（logcat 里看不到 AVC）。
+  因此三个真正被 `execve` 的 ELF 以 `lib*.so` 的名字打进 `lib/arm64-v8a/`，由安装器解到
+  `nativeLibraryDir`：
+  - `libfqpython.so`（= `python/bin/python3.14`，Termux 瘦 launcher）
+  - `libfqbusybox.so`（= `python/bin/busybox`）
+  - `libfqproxyhelper.so`（= `proxy-tools/fqproxy-helper`，30MB Go sidecar）
+  `utils/NativeBin.java` 在 `Application.onCreate` 里把这些目标用 `Os.symlink` 链回历史路径
+  （`/data/data/fq.router2/busybox`、`python/bin/{python,python3,python3.14,busybox,ash}`、
+  `proxy-tools/fqproxy-helper`），所以 Python 侧 30 多处硬编码路径无需改动。
+  **重装 APK 后 `nativeLibraryDir` 会变，`link()` 必须比对 `Os.readlink` 的旧值并重新链接**，
+  否则符号链接悬空、`copyBusybox()` 抛 `busybox symlink is missing`。
+  **不要用 `getCanonicalPath()` 执行 busybox**——解析到 `libfqbusybox.so` 会让 busybox 的
+  `argv[0]` basename 变成 `libfqbusybox.so`，报 `applet not found`。
+- **网络接口枚举**：Android 14 对普通 app 关闭了所有途径 —— `socket.if_nameindex()` 返回 EACCES，
+  `/proc/net/dev`、`/proc/net/route`、`/sys/class/net` 不可读，`/system/bin/ip` 无法 bind netlink。
+  所以 `LaunchService.getLocalIpAddress()` 用 `ConnectivityManager`（`getActiveNetwork` +
+  `getLinkProperties` + `getLinkAddresses`，公开 API）取局域网 IPv4，通过
+  `FQROUTER_LOCAL_IP` 环境变量传给 manager；`fqlan.get_default_interface_ip()` 优先读它。
+  没有这个变量时页面上的「本页面可以远程访问」会退化成「无网络」。
+- **其它注入给 Python 的环境变量**（`ShellUtils.pythonEnv()` + `LaunchService.executeManager()`）：
+  `FQROUTER_BUSYBOX`、`FQROUTER_PYTHON`、`FQPROXY_HELPER`（指向 nativeLibraryDir 里的真实文件）、
+  `FQROUTER_APN_NAME`、`FQROUTER_LOCAL_IP`、`PYTHONHOME`、`PYTHONPATH`、`LD_LIBRARY_PATH`、
+  `TMPDIR`、`SSL_CERT_FILE`、`SSL_CERT_DIR`、`PURE_PYTHON=1`、`GEVENT_PURE_PYTHON=1`。
+- **targetSdk 34 必需项**：`NotificationChannel`（`MainActivity.ensureNotificationChannel`）、
+  `POST_NOTIFICATIONS` 运行时请求、12 处 `registerReceiver` 走 `Receivers.register`
+  （SDK≥33 用 `RECEIVER_NOT_EXPORTED`）、`SocksVpnService` 的 `PendingIntent` 加 `FLAG_IMMUTABLE`、
+  manifest 里 `.MainActivity`/两个 receiver 显式 `android:exported`。
 
 ## 构建步骤（均在 macOS 上执行过一次，脚本见 build-tools/）
 
@@ -43,20 +69,21 @@
    `assets/busybox` 复制自 `payload/python/bin/busybox`。
 7. 编译 Java：
    ```
-   BT=/opt/homebrew/share/android-commandlinetools/build-tools/37.0.0
-   SDK=/opt/homebrew/share/android-commandlinetools/platforms/android-35/android.jar
+   BT=/opt/homebrew/share/android-commandlinetools/build-tools/34.0.0
+   SDK=/opt/homebrew/share/android-commandlinetools/platforms/android-34/android.jar
    PROJ=fqrouter3/android
    aapt package -f -m -J gen -M $PROJ/AndroidManifest.xml -S $PROJ/res -I $SDK --auto-add-overlay
    javac -source 8 -target 8 -bootclasspath $SDK -cp $SDK -d classes @sources
-   d8 --min-api 24 --output dex @class-files
+   d8 --min-api 24 --lib $SDK --output dex @class-files
    ```
 8. 打包签名：
    ```
    aapt package -f -M AndroidManifest.xml -S res -I $SDK -A assets -F unsigned.apk
-   (cd dex && zip -q -X unsigned.apk classes.dex)
-   zipalign -f 4 unsigned.apk aligned.apk
+   (cd dex && zip -q -X unsigned.apk classes.dex)   # dex 必须在 APK 根目录
+   zip -q -X unsigned.apk lib/arm64-v8a/*.so        # aapt 不会自动收 lib/
+   zipalign -f -p 4 unsigned.apk aligned.apk
    keytool -genkeypair -keystore fqrouter3.keystore -alias fqrouter3 ...
-   apksigner sign --ks fqrouter3.keystore --out fqrouter3-arm64-v3.0.0.apk aligned.apk
+   apksigner sign --ks fqrouter3.keystore --out fqrouter3-arm64-v3.2.3.apk aligned.apk
    ```
 
 ## 设备验证（最终）

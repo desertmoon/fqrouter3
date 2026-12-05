@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import fq.router2.utils.LoggedBroadcastReceiver;
+import fq.router2.utils.Receivers;
 
 public class UpdateFoundIntent extends Intent {
     private final static String ACTION_UPDATE_FOUND = "UpdateFound";
@@ -15,7 +16,7 @@ public class UpdateFoundIntent extends Intent {
     }
 
     public static void register(final Handler handler) {
-        handler.getBaseContext().registerReceiver(new LoggedBroadcastReceiver() {
+        Receivers.register(handler.getBaseContext(), new LoggedBroadcastReceiver() {
             @Override
             public void handle(Context context, Intent intent) {
                 handler.onUpdateFound(intent.getStringExtra("latestVersion"), intent.getStringExtra("upgradeUrl"));

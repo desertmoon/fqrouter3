@@ -25,6 +25,7 @@ public class ShellUtils {
 
     public static Process executeNoWait(Map<String, String> env, String... command) throws IOException {
         LogUtils.i("command: " + Arrays.toString(command));
+        command = NativeBin.rewrite(command);
         List<String> envp = new ArrayList<String>();
         for (Map.Entry<String, String> entry : env.entrySet()) {
             envp.add(entry.getKey() + "=" + entry.getValue());
@@ -35,7 +36,7 @@ public class ShellUtils {
     public static String sudo(Map<String, String> env, String... command) throws Exception {
         if (Boolean.FALSE.equals(IS_ROOTED)) {
             if (BUSYBOX_FILE.exists()) {
-                Process process = ShellUtils.executeNoWait(env, BUSYBOX_FILE.getCanonicalPath(), "sh");
+                Process process = ShellUtils.executeNoWait(env, BUSYBOX_FILE.getAbsolutePath(), "sh");
                 OutputStreamWriter stdin = new OutputStreamWriter(process.getOutputStream());
                 try {
                     LogUtils.i("write to stdin: " + Arrays.toString(command));
@@ -147,6 +148,12 @@ public class ShellUtils {
             put("GEVENT_PURE_PYTHON", "1");
             put("SSL_CERT_FILE", PYTHON_HOME + "/etc/tls/cert.pem");
             put("SSL_CERT_DIR", PYTHON_HOME + "/etc/tls/certs");
+            // fqsocks' helper.py looks the sidecar up here before falling back to its own search
+            put("FQPROXY_HELPER", NativeBin.proxyHelperPath());
+            // manager/shell.py, manager/wifi.py and manager/config.py hard code the busybox and
+            // python paths; these let the python side use the exec-capable copies when present
+            put("FQROUTER_BUSYBOX", new File(DATA_DIR, "busybox").getAbsolutePath());
+            put("FQROUTER_PYTHON", new File(PYTHON_HOME, "bin/python").getAbsolutePath());
         }};
     }
 

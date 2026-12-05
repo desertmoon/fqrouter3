@@ -1,0 +1,9 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.0.0.1", "port": 18443, "protocol": "vless",
+    "settings": {"decryption": "none", "clients": [{"id": "7917213a-c22a-4a00-9233-e31b671b4301"}]},
+    "streamSettings": {"network": "tcp", "security": "none"}
+  }],
+  "outbounds": [{"protocol": "freedom"}]
+}

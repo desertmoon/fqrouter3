@@ -13,7 +13,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.preference.PreferenceManager;
 import android.view.*;
-import android.webkit.CookieSyncManager;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -56,6 +55,8 @@ public class MainActivity extends Activity implements
     private boolean downloaded;
     private static boolean dnsPollutionAcked = false;
 
+    private final static int ASK_POST_NOTIFICATIONS = 2;
+
     static {
         IOUtils.createCommonDirs();
     }
@@ -67,6 +68,7 @@ public class MainActivity extends Activity implements
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        LogUtils.i("MainActivity.onCreate");
         setContentView(R.layout.main);
         PreferenceManager.setDefaultValues(this, R.xml.preferences, true);
         setTitle("fqrouter " + LaunchService.getMyVersion(this));
@@ -84,7 +86,6 @@ public class MainActivity extends Activity implements
         SocksVpnConnectedIntent.register(this);
         gestureDetector = new GestureDetector(this, new MyGestureDetector());
         Button fullPowerButton = (Button) findViewById(R.id.fullPowerButton);
-        CookieSyncManager.createInstance(this);
         fullPowerButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -102,6 +103,8 @@ public class MainActivity extends Activity implements
         } else {
             LaunchService.execute(this);
         }
+        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},
+                ASK_POST_NOTIFICATIONS);
     }
 
     @Override
@@ -152,8 +155,15 @@ public class MainActivity extends Activity implements
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (url != null && url.startsWith("http://127.0.0.1")) {
+                    return false;
+                }
                 LogUtils.i("url: " + url);
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception e) {
+                    LogUtils.e("failed to open " + url, e);
+                }
                 return true;
             }
 
@@ -167,6 +177,7 @@ public class MainActivity extends Activity implements
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         try {
+            LogUtils.i("onActivityResult: " + requestCode + " " + resultCode);
             if (ASK_VPN_PERMISSION == requestCode) {
                 if (resultCode == RESULT_OK) {
                     if (LaunchService.SOCKS_VPN_SERVICE_CLASS == null) {
@@ -300,7 +311,10 @@ public class MainActivity extends Activity implements
             if (Build.VERSION.SDK_INT >= 23) {
                 flags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            Notification notification = new Notification.Builder(context)
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ?
+                    new Notification.Builder(context, ensureNotificationChannel(context)) :
+                    new Notification.Builder(context);
+            Notification notification = builder
                     .setSmallIcon(R.drawable.icon)
                     .setContentTitle(context.getResources().getString(R.string.notification_title))
                     .setContentText(text)
@@ -321,6 +335,24 @@ public class MainActivity extends Activity implements
         } catch (Exception e) {
             LogUtils.e("failed to display notification " + text, e);
         }
+    }
+
+    public final static String NOTIFICATION_CHANNEL_ID = "fqrouter-status";
+
+    public static String ensureNotificationChannel(Context context) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager notificationManager =
+                    (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
+            if (notificationManager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) == null) {
+                NotificationChannel channel = new NotificationChannel(
+                        NOTIFICATION_CHANNEL_ID,
+                        context.getResources().getString(R.string.notification_title),
+                        NotificationManager.IMPORTANCE_LOW);
+                channel.setShowBadge(false);
+                notificationManager.createNotificationChannel(channel);
+            }
+        }
+        return NOTIFICATION_CHANNEL_ID;
     }
 
     public static void clearNotification(Context context) {
@@ -356,6 +388,8 @@ public class MainActivity extends Activity implements
 
     @Override
     public void onLaunched(boolean isVpnMode) {
+        LogUtils.i("onLaunched: isVpnMode=" + isVpnMode + ", vpnRunning=" + LaunchService.isVpnRunning(this));
+        launchHandled = true;
         invalidateOptionsMenu();
         if (isVpnMode) {
             updateStatus(_(R.string.status_acquire_vpn_permission), 75);
@@ -376,8 +410,6 @@ public class MainActivity extends Activity implements
         updateStatus(_(R.string.status_ready), 100);
         displayNotification(this, _(R.string.status_ready));
         findViewById(R.id.progressBar).setVisibility(View.GONE);
-        findViewById(R.id.hintTextView).setVisibility(View.VISIBLE);
-        findViewById(R.id.fullPowerButton).setVisibility(View.VISIBLE);
         loadWebView();
         checkUpdate();
     }
@@ -460,6 +492,7 @@ public class MainActivity extends Activity implements
     }
 
     private void startVpn() {
+        LogUtils.i("startVpn entered");
         if (LaunchService.isVpnRunning(this)) {
             LogUtils.e("vpn is already running, do not start it again");
             return;
@@ -475,7 +508,9 @@ public class MainActivity extends Activity implements
             onHandleFatalError(_(R.string.status_vpn_rejected));
             return;
         }
+        LogUtils.i("startVpn: fds=" + fds.length);
         Intent intent = VpnService.prepare(MainActivity.this);
+        LogUtils.i("startVpn: prepare=" + (intent == null ? "null" : "consent"));
         if (intent == null) {
             onActivityResult(ASK_VPN_PERMISSION, RESULT_OK, null);
         } else {
@@ -616,7 +651,7 @@ public class MainActivity extends Activity implements
                         public void onClick(DialogInterface dialogInterface, int i) {
                             killGooglePlay();
                             try {
-                                ShellUtils.sudo("/data/data/fq.router2/busybox", "rm", "-rf", "/data/data/com.android.vending/*");
+                                ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "rm", "-rf", "/data/data/com.android.vending/*");
                             } catch (Exception e) {
                                 LogUtils.e("failed to clear google play data", e);
                                 showToast(R.string.failed_to_open_google_play);
@@ -650,7 +685,7 @@ public class MainActivity extends Activity implements
 
     private void killGooglePlay() {
         try {
-            ShellUtils.sudo("/data/data/fq.router2/busybox", "killall", "com.android.vending");
+            ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "killall", "com.android.vending");
         } catch (Exception e) {
             LogUtils.e("failed to stop google play", e);
         }

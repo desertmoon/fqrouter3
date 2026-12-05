@@ -40,6 +40,22 @@ public class LaunchService extends IntentService {
         super("Launch");
     }
 
+    /**
+     * True once the manager answers /ping, regardless of whether it was started in root or vpn
+     * mode. Used by the activity to recover when the Launched broadcast never arrives.
+     */
+    public static boolean isManagerUp() {
+        if (!ManagerProcess.exists()) {
+            return false;
+        }
+        try {
+            String content = HttpUtils.get("http://127.0.0.1:" + ConfigUtils.getHttpManagerPort() + "/ping");
+            return content != null && content.contains("PONG");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean isVpnRunning(Context context) {
         return SOCKS_VPN_SERVICE_CLASS != null && SocksVpnService.isRunning();
     }
@@ -153,7 +169,9 @@ public class LaunchService extends IntentService {
             }
         } else {
             fatalError = launch(true);
+            LogUtils.i("launch(vpn) returned [" + fatalError + "]");
             if (fatalError.length() == 0) {
+                LogUtils.i("sending LaunchedIntent(true)");
                 sendBroadcast(new LaunchedIntent(true));
             } else {
                 handleFatalError(fatalError);

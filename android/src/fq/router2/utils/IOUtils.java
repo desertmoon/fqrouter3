@@ -113,4 +113,18 @@ public class IOUtils {
             throw new RuntimeException(e);
         }
     }
+
+    public static void deleteRecursively(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+        if (!file.delete() && file.exists()) {
+            throw new RuntimeException("failed to delete " + file);
+        }
+    }
 }

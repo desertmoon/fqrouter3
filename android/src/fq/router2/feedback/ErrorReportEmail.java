@@ -20,11 +20,25 @@ import java.util.ArrayList;
 
 public class ErrorReportEmail {
 
-    private final static String LOG_DIR = "/sdcard/fqrouter-log";
     private final Context context;
 
     public ErrorReportEmail(Context context) {
         this.context = context;
+    }
+
+    /**
+     * Scoped storage (Android 10+) makes /sdcard unwritable, so logs go to the app's own
+     * external files directory, which needs no permission on any supported release.
+     */
+    private String logDir() {
+        File dir = context.getExternalFilesDir("log");
+        if (dir == null) {
+            dir = new File(context.getFilesDir(), "log");
+        }
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir.getAbsolutePath();
     }
 
     public void send() {
@@ -62,9 +76,7 @@ public class ErrorReportEmail {
     }
 
     private String createLogFiles() {
-        if (!new File(LOG_DIR).exists()) {
-            new File(LOG_DIR).mkdir();
-        }
+        String LOG_DIR = logDir();
         String error = "";
         try {
             ShellUtils.sudo(ShellUtils.findCommand("getprop"), ">", LOG_DIR + "/getprop.log");
@@ -94,7 +106,7 @@ public class ErrorReportEmail {
             error += "\n" + "failed to execute iptables for nat table" + "\n" + e;
         }
         try {
-            ShellUtils.sudo("/data/data/fq.router2/busybox", "chmod", "0666", "/data/data/fq.router2/log/*.log");
+            ShellUtils.sudo(ShellUtils.BUSYBOX_FILE.getAbsolutePath(), "chmod", "0666", "/data/data/fq.router2/log/*.log");
         } catch (Exception e) {
             LogUtils.e("failed to change log file permission", e);
             error += "\n" + "failed to change log file permission using busybox chmod" + "\n" + e;
@@ -120,6 +132,7 @@ public class ErrorReportEmail {
     }
 
     private String copyLog(String logFileName) {
+        String LOG_DIR = logDir();
         File destFile = new File(LOG_DIR + "/" + logFileName);
         if (destFile.exists()) {
             destFile.delete();
@@ -144,6 +157,7 @@ public class ErrorReportEmail {
     }
 
     private void attachLogFiles(Intent i, String... logFileNames) {
+        String LOG_DIR = logDir();
         ArrayList<Uri> logFiles = new ArrayList<Uri>();
         for (String logFileName : logFileNames) {
             File logFile = new File(LOG_DIR + "/" + logFileName);

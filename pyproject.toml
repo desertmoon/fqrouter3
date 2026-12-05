@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fqrouter3"
 version = "3.0.0"
-description = "Python 3 port of fqrouter (fqsocks + manager + fqdns + fqlan + fqting), with VLESS and Hysteria2 support."
+description = "Python 3 port of fqrouter (fqsocks + manager + fqdns + fqlan + fqting), with VLESS, VMess and Hysteria2 support."
 requires-python = ">=3.9"
 dependencies = [
     "gevent>=22",

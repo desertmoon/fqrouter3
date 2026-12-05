@@ -9,8 +9,11 @@ import shlex
 
 LOGGER = logging.getLogger('fqrouter.%s' % __name__)
 
-BUSYBOX_PATH = '/data/data/fq.router2/busybox'
-PYTHON_PATH = '/data/data/fq.router2/python/bin/python'
+# On Android 10+ SELinux forbids execve() on files in the app's private data directory, so the
+# java side ships busybox and python as lib*.so in the APK and points these variables at the
+# exec-capable copies inside the native library directory.
+BUSYBOX_PATH = os.environ.get('FQROUTER_BUSYBOX') or '/data/data/fq.router2/busybox'
+PYTHON_PATH = os.environ.get('FQROUTER_PYTHON') or '/data/data/fq.router2/python/bin/python'
 PYTHON_HOME = '/data/data/fq.router2/python'
 USE_SU = False
 # shutdown hooks run from a signal handler, where gevent forbids switching
@@ -63,7 +66,7 @@ def sudo_kill(name):
     if pid:
         LOGGER.info('kill %s' % pid)
         proc = subprocess.Popen('su', stdin=subprocess.PIPE)
-        proc.stdin.write('exec /data/data/fq.router2/busybox kill %s\n' % pid)
+        proc.stdin.write('exec %s kill %s\n' % (BUSYBOX_PATH, pid))
         proc.communicate()
     else:
         LOGGER.info('%s not found in /proc' % name)

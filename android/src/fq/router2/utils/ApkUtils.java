@@ -7,6 +7,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.util.HashMap;
 
 public class ApkUtils {
@@ -46,8 +49,29 @@ public class ApkUtils {
 
     private static void installManually(Context context, String apkPath) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(Uri.parse("file://" + apkPath), "application/vnd.android.package-archive");
+        intent.setDataAndType(apkUri(context, apkPath), "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
+    }
+
+    /**
+     * file:// URIs are rejected by the package installer since Android 7, so the APK is exposed
+     * through ApkFileProvider instead. It has to live in the cache directory the provider serves.
+     */
+    private static Uri apkUri(Context context, String apkPath) {
+        File source = new File(apkPath);
+        File dir = context.getCacheDir();
+        File target = new File(dir, source.getName());
+        try {
+            if (!target.getCanonicalPath().equals(source.getCanonicalPath())) {
+                IOUtils.copy(new FileInputStream(source), new FileOutputStream(target));
+            }
+            return ApkFileProvider.getUriForFile(context, target);
+        } catch (Exception e) {
+            LogUtils.e("failed to expose " + apkPath + " for install", e);
+            return Uri.fromFile(source);
+        }
     }
 
     public static void uninstall(Context context, String packageName) {

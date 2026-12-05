@@ -99,6 +99,20 @@ def _refresh_ip_sb():
         _ip_sb_cache['refreshing'] = False
 
 
+def invalidate_ip_sb():
+    """Forget the cached exit IP and start a fresh lookup.
+
+    Called when the user pins another default server: the panel is supposed to
+    answer "where do I come out now", so keeping the old address until the TTL
+    expires would be actively misleading.
+    """
+    _ip_sb_cache['data'] = None
+    _ip_sb_cache['at'] = 0
+    if not _ip_sb_cache['refreshing']:
+        _ip_sb_cache['refreshing'] = True
+        gevent.spawn(_refresh_ip_sb)
+
+
 @httpd.http_handler('GET', 'notice/ip')
 def get_notice_ip(environ, start_response):
     """Resolve the exit IP for notice-ip.html.
