@@ -18,6 +18,7 @@ because that is where the proxy pool is available.
 """
 import base64
 import binascii
+import json
 import logging
 
 from urllib.parse import unquote, urlparse, parse_qs
@@ -27,6 +28,7 @@ LOGGER = logging.getLogger(__name__)
 # Share link schemes we understand, mapped to the proxy type name the UI uses.
 SCHEME_TO_PROXY_TYPE = {
     'vless': 'VLESS',
+    'vmess': 'VMess',
     'hysteria2': 'Hysteria2',
     'hy2': 'Hysteria2',
     'ss': 'Shadowsocks',
@@ -34,6 +36,7 @@ SCHEME_TO_PROXY_TYPE = {
 # Clash types we understand, same mapping.
 CLASH_TYPE_TO_PROXY_TYPE = {
     'vless': 'VLESS',
+    'vmess': 'VMess',
     'hysteria2': 'Hysteria2',
     'ss': 'Shadowsocks',
     'http': 'HTTP',
@@ -186,6 +189,8 @@ def parse_clash_yaml(text, problems):
         try:
             if 'VLESS' == proxy_type:
                 servers.append((proxy_type, clash_vless(entry, name)))
+            elif 'VMess' == proxy_type:
+                servers.append((proxy_type, clash_vmess(entry, name)))
             elif 'Hysteria2' == proxy_type:
                 servers.append((proxy_type, clash_hysteria2(entry, name)))
             elif 'HTTP' == proxy_type:
@@ -228,6 +233,33 @@ def clash_vless(entry, name):
         'grpc_service': str(grpc.get('grpc-service-name') or ''),
         'xhttp_path': str((entry.get('xhttp-opts') or {}).get('path') or ''),
         'xhttp_mode': str((entry.get('xhttp-opts') or {}).get('mode') or ''),
+        'insecure': 'true' if entry.get('skip-cert-verify') else '',
+    }
+    if not settings['uuid']:
+        raise ValueError('missing uuid')
+    return settings
+
+
+def clash_vmess(entry, name):
+    """Map a Clash ``type: vmess`` entry onto our VMess settings."""
+    ws = entry.get('ws-opts') or {}
+    grpc = entry.get('grpc-opts') or {}
+    headers = ws.get('headers') or {}
+    network = str(entry.get('network') or 'tcp').lower()
+    settings = {
+        'name': name,
+        'host': str(entry['server']),
+        'port': int(entry['port']),
+        'uuid': str(entry.get('uuid') or ''),
+        'cipher': str(entry.get('cipher') or 'auto'),
+        'network': network,
+        'security': 'tls' if entry.get('tls') else 'none',
+        'sni': str(entry.get('servername') or entry.get('sni') or ''),
+        'alpn': ','.join(as_list(entry.get('alpn'))),
+        'fingerprint': str(entry.get('client-fingerprint') or ''),
+        'ws_path': str(ws.get('path') or ''),
+        'ws_host': str(headers.get('Host') or ''),
+        'grpc_service': str(grpc.get('grpc-service-name') or ''),
         'insecure': 'true' if entry.get('skip-cert-verify') else '',
     }
     if not settings['uuid']:
@@ -309,8 +341,105 @@ def shorten(link, limit=40):
     return link if len(link) <= limit else link[:limit] + '...'
 
 
+def parse_vmess_link(link):
+    """Parse the two VMess share link shapes that airports actually publish.
+
+    The classic shape carries a base64 encoded JSON blob::
+
+        vmess://eyJ2IjoiMiIsInBzIjoiSEtHIiwiYWRkIjoiaC5leGFtcGxlLmNvbSIsLi4ufQ==
+
+    v2rayN also emits a URI shaped one that reuses the query string style of
+    VLESS::
+
+        vmess://uuid@host:443?type=ws&security=tls&path=/ray#name
+    """
+    body = link[len('vmess://'):]
+    if '@' in body.split('#', 1)[0].split('?', 1)[0]:
+        return parse_vmess_uri(link)
+    decoded = decode_base64(unquote(body.split('#', 1)[0]))
+    if not decoded:
+        raise ValueError('missing vmess payload')
+    try:
+        document = json.loads(decoded)
+    except ValueError:
+        raise ValueError('vmess payload is not json')
+    if not isinstance(document, dict):
+        raise ValueError('vmess payload is not an object')
+
+    def field(*keys):
+        for key in keys:
+            value = document.get(key)
+            if value not in (None, ''):
+                return str(value)
+        return ''
+
+    host = field('add', 'address')
+    port = field('port')
+    if not host or not port:
+        raise ValueError('missing host or port')
+    tls = field('tls').lower()
+    network = field('net', 'network').lower() or 'tcp'
+    ws_path = field('path')
+    ws_host = field('host')
+    settings = {
+        'name': field('ps', 'remarks', 'name'),
+        'host': host,
+        'port': int(port),
+        'uuid': field('id', 'uuid'),
+        'cipher': field('scy', 'security') or 'auto',
+        'network': network,
+        'security': 'tls' if tls in ('tls', 'reality') else 'none',
+        'sni': field('sni', 'peer'),
+        'alpn': field('alpn'),
+        'fingerprint': field('fp'),
+        'ws_path': ws_path if network in ('ws', 'h2') else '',
+        'ws_host': ws_host if network in ('ws', 'h2') else '',
+        'grpc_service': ws_path if network == 'grpc' else '',
+        'insecure': 'true' if field('allowinsecure', 'allowInsecure') in ('1', 'true') else '',
+    }
+    if not settings['uuid']:
+        raise ValueError('missing uuid')
+    return 'VMess', settings
+
+
+def parse_vmess_uri(link):
+    """Parse ``vmess://uuid@host:port?query#name`` (v2rayN style)."""
+    parsed = urlparse(link)
+    query = parse_qs(parsed.query)
+
+    def first(key, default=''):
+        values = query.get(key)
+        return values[0] if values else default
+
+    if parsed.hostname is None or parsed.port is None:
+        raise ValueError('missing host or port')
+    network = first('type', 'tcp')
+    security = first('security', 'none')
+    settings = {
+        'name': unquote(parsed.fragment or ''),
+        'host': parsed.hostname,
+        'port': parsed.port,
+        'uuid': unquote(parsed.username or ''),
+        'cipher': first('encryption', 'auto'),
+        'network': network,
+        'security': security,
+        'sni': first('sni'),
+        'alpn': first('alpn'),
+        'fingerprint': first('fp'),
+        'ws_path': first('path'),
+        'ws_host': first('host'),
+        'grpc_service': first('serviceName'),
+        'insecure': 'true' if first('allowInsecure') in ('1', 'true') else '',
+    }
+    if not settings['uuid']:
+        raise ValueError('missing uuid')
+    return 'VMess', settings
+
+
 def parse_share_link(link):
     """Parse a single ``scheme://userinfo@host:port?query#name`` link."""
+    if link.lower().startswith('vmess://'):
+        return parse_vmess_link(link)
     parsed = urlparse(link)
     proxy_type = SCHEME_TO_PROXY_TYPE.get(parsed.scheme.lower())
     if not proxy_type:

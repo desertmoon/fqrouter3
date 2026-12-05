@@ -572,6 +572,7 @@
                             <option value="HTTP">HTTP</option>
                             <option value="SPDY">SPDY</option>
                             <option value="VLESS">VLESS</option>
+                            <option value="VMess">VMess</option>
                             <option value="Hysteria2">Hysteria2</option>
                         </select>
                     </div>
@@ -592,14 +593,14 @@
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="SSH,Shadowsocks,HTTP,SPDY,VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="SSH,Shadowsocks,HTTP,SPDY,VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">{{ _('Host', '主机') }}</span>
                                 <input name="host" type="text" class="form-control"
                                        placeholder="{{ _('ip or domain', 'ip 或者域名') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="SSH,Shadowsocks,HTTP,SPDY,VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="SSH,Shadowsocks,HTTP,SPDY,VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">{{ _('Port', '端口') }}</span>
                                 <input name="port" type="text" class="form-control">
                             </div>
@@ -639,14 +640,26 @@
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS">
+                            <div class="input-group hide" data-for-type="VLESS,VMess">
                                 <span class="input-group-addon">{{ _('User ID', '用户 ID') }}</span>
                                 <input name="uuid" type="text" class="form-control"
                                        placeholder="{{ _('uuid, also known as id', 'uuid，也叫 id') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS">
+                            <div class="input-group hide" data-for-type="VMess">
+                                <span class="input-group-addon">{{ _('Cipher', '加密方式') }}</span>
+                                <select name="cipher" class="form-control">
+                                    <option value="auto">auto</option>
+                                    <option value="aes-128-gcm">aes-128-gcm</option>
+                                    <option value="chacha20-poly1305">chacha20-poly1305</option>
+                                    <option value="none">none</option>
+                                    <option value="zero">zero</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <div class="input-group hide" data-for-type="VLESS,VMess">
                                 <span class="input-group-addon">{{ _('Security', '传输加密') }}</span>
                                 <select name="security" class="form-control">
                                     <option value="none">{{ _('None', '无') }}</option>
@@ -656,7 +669,7 @@
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS">
+                            <div class="input-group hide" data-for-type="VLESS,VMess">
                                 <span class="input-group-addon">{{ _('Transport', '传输方式') }}</span>
                                 <select name="network" class="form-control">
                                     <option value="tcp">TCP</option>
@@ -737,7 +750,7 @@
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">{{ _('Server Name', '服务器名称') }}</span>
                                 <input name="sni" type="text" class="form-control"
                                        placeholder="{{ _('SNI, defaults to host', 'SNI，缺省与主机相同') }}">
@@ -757,21 +770,21 @@
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS">
+                            <div class="input-group hide" data-for-type="VLESS,VMess">
                                 <span class="input-group-addon">{{ _('Path', '路径') }}</span>
                                 <input name="ws_path" type="text" class="form-control"
                                        placeholder="{{ _('WebSocket / XHTTP path', 'WebSocket / XHTTP 路径') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS">
+                            <div class="input-group hide" data-for-type="VLESS,VMess">
                                 <span class="input-group-addon">Host</span>
                                 <input name="ws_host" type="text" class="form-control"
                                        placeholder="{{ _('WebSocket / HTTP host header', 'WebSocket / HTTP 的 Host 头') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS">
+                            <div class="input-group hide" data-for-type="VLESS,VMess">
                                 <span class="input-group-addon">gRPC</span>
                                 <input name="grpc_service" type="text" class="form-control"
                                        placeholder="{{ _('service name', '服务名') }}">
@@ -794,28 +807,28 @@
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">{{ _('Fingerprint', '指纹') }}</span>
                                 <input name="fingerprint" type="text" class="form-control"
                                        placeholder="{{ _('utls fingerprint, chrome by default', 'utls 指纹，缺省 chrome') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">ALPN</span>
                                 <input name="alpn" type="text" class="form-control"
                                        placeholder="{{ _('comma separated, h3 for Hysteria2', '逗号分隔，Hysteria2 缺省 h3') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">{{ _('Pin SHA256', '证书指纹') }}</span>
                                 <input name="pin_sha256" type="text" class="form-control"
                                        placeholder="{{ _('hex sha256 of the server certificate', '服务器证书的 sha256 十六进制') }}">
                             </div>
                         </div>
                         <div class="form-group">
-                            <div class="input-group hide" data-for-type="VLESS,Hysteria2">
+                            <div class="input-group hide" data-for-type="VLESS,VMess,Hysteria2">
                                 <span class="input-group-addon">{{ _('Skip Verify', '跳过验证') }}</span>
                                 <select name="insecure" class="form-control">
                                     <option value="">{{ _('No', '否') }}</option>

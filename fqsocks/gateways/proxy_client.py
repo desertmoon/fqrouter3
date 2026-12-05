@@ -34,6 +34,7 @@ from ..proxies.shadowsocks import ShadowSocksProxy
 from ..proxies.ssh import SshProxy
 from ..proxies.helper import ProxyHelper
 from ..proxies.vless import VlessProxy
+from ..proxies.vmess import VmessProxy
 from ..proxies.hysteria2 import Hysteria2Proxy
 from .. import us_ip
 from .. import lan_ip
@@ -696,12 +697,14 @@ def init_private_proxies(config):
                             private_server['username'], private_server['password'])
                         proxy.proxy_id = proxy_id
                         proxies.append(proxy)
-            elif 'VLESS' == proxy_type or 'Hysteria2' == proxy_type:
+            elif 'VLESS' == proxy_type or 'VMess' == proxy_type or 'Hysteria2' == proxy_type:
                 # These need a native sidecar (xray-core): QUIC and TLS 1.3 can
                 # not be implemented here. Collect them first and start one
                 # helper process for all of them below.
                 if 'VLESS' == proxy_type:
                     entry = VlessProxy.to_entry(proxy_id, private_server)
+                elif 'VMess' == proxy_type:
+                    entry = VmessProxy.to_entry(proxy_id, private_server)
                 else:
                     entry = Hysteria2Proxy.to_entry(proxy_id, private_server)
                 helper_proxies.append((proxy_id, entry))
@@ -713,7 +716,7 @@ def init_private_proxies(config):
 
 
 def init_helper_proxies(config, helper_proxies):
-    """Start the VLESS/Hysteria2 sidecar and register its loopback ports."""
+    """Start the VLESS/VMess/Hysteria2 sidecar and register its loopback ports."""
     global proxy_helper
     if not helper_proxies:
         if proxy_helper is not None:
@@ -730,6 +733,8 @@ def init_helper_proxies(config, helper_proxies):
             continue
         if 'vless' == entry['type']:
             proxy = VlessProxy(entry['host'], entry['port'], proxy_helper, local_port=local_port)
+        elif 'vmess' == entry['type']:
+            proxy = VmessProxy(entry['host'], entry['port'], proxy_helper, local_port=local_port)
         else:
             proxy = Hysteria2Proxy(entry['host'], entry['port'], proxy_helper, local_port=local_port)
         proxy.proxy_id = proxy_id

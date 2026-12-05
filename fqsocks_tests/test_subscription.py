@@ -18,6 +18,20 @@ from fqsocks.pages import upstream  # noqa: E402
 
 
 CLASH = u"""proxies:
+  - name: VM-1
+    type: vmess
+    server: vm.example.com
+    port: 443
+    uuid: 7917213a-c22a-4a00-9233-e31b671b4301
+    alterId: 0
+    cipher: aes-128-gcm
+    tls: true
+    servername: vm.example.com
+    network: ws
+    ws-opts:
+      path: /vm
+      headers:
+        Host: vm.example.com
   - name: JP-1
     type: hysteria2
     server: jp.example.com
@@ -89,6 +103,8 @@ CLASH = u"""proxies:
 LINKS = b"""vless://11111111-2222-3333-4444-555555555555@us.example.com:20856?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=PUBKEY&sid=3e43ecfa&flow=xtls-rprx-vision#US-Reality
 hysteria2://hy2pass@us.example.com:20854?sni=us.example.com&alpn=h3#US-Direct
 ss://YWVzLTI1Ni1jZmI6cGFzc3dvcmQxMjM=@1.2.3.4:8388#SS-Base64
+vmess://eyJ2IjoiMiIsInBzIjoiVk0tSlNPTiIsImFkZCI6InZtLmV4YW1wbGUuY29tIiwicG9ydCI6IjQ0MyIsImlkIjoiNzkxNzIxM2EtYzIyYS00YTAwLTkyMzMtZTMxYjY3MWI0MzAxIiwiYWlkIjoiMCIsInNjeSI6ImFlcy0xMjgtZ2NtIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiJ2bS5leGFtcGxlLmNvbSIsInBhdGgiOiIvdm0iLCJ0bHMiOiJ0bHMiLCJzbmkiOiJ2bS5leGFtcGxlLmNvbSJ9
+vmess://7917213a-c22a-4a00-9233-e31b671b4301@vm2.example.com:8443?type=ws&security=tls&path=%2Fvm2&host=vm2.example.com&sni=vm2.example.com#VM-URI
 trojan://pw@9.9.9.9:443#Unsupported
 """
 
@@ -102,6 +118,14 @@ assert types.count('Hysteria2') == 1, types
 assert types.count('VLESS') == 2, types
 assert types.count('HTTP') == 1, types
 assert types.count('Shadowsocks') == 1, types
+assert types.count('VMess') == 1, types
+vmess_settings = [settings for proxy_type, settings in servers if proxy_type == 'VMess'][0]
+assert vmess_settings['uuid'] == '7917213a-c22a-4a00-9233-e31b671b4301', vmess_settings
+assert vmess_settings['cipher'] == 'aes-128-gcm', vmess_settings
+assert vmess_settings['network'] == 'ws', vmess_settings
+assert vmess_settings['security'] == 'tls', vmess_settings
+assert vmess_settings['ws_path'] == '/vm', vmess_settings
+assert vmess_settings['ws_host'] == 'vm.example.com', vmess_settings
 assert any('wireguard' in problem for problem in problems)
 # Airports mix account notices into the proxy list ("remaining traffic",
 # "plan expires"). They point at fake endpoints, so they must not survive as
@@ -144,13 +168,31 @@ link_servers, link_problems = subscription.parse_subscription(LINKS)
 link_types = [proxy_type for proxy_type, _ in link_servers]
 print('servers   :', link_types)
 print('problems  :', link_problems)
-assert link_types == ['VLESS', 'Hysteria2', 'Shadowsocks'], link_types
+# dedupe reorders the list, so compare the multiset rather than the sequence
+assert sorted(link_types) == sorted(['VLESS', 'VMess', 'VMess', 'Hysteria2', 'Shadowsocks']), link_types
 assert any('unsupported scheme' in problem for problem in link_problems)
 
 link_by_name = dict((settings.get('name'), (proxy_type, settings)) for proxy_type, settings in link_servers)
 _, link_reality = link_by_name['US-Reality']
 assert link_reality['public_key'] == 'PUBKEY'
 assert link_reality['security'] == 'reality'
+_, vmess_json = link_by_name['VM-JSON']
+assert vmess_json['uuid'] == '7917213a-c22a-4a00-9233-e31b671b4301', vmess_json
+assert vmess_json['cipher'] == 'aes-128-gcm', vmess_json
+assert vmess_json['network'] == 'ws', vmess_json
+assert vmess_json['security'] == 'tls', vmess_json
+assert vmess_json['ws_path'] == '/vm', vmess_json
+assert vmess_json['ws_host'] == 'vm.example.com', vmess_json
+print('vmess json:', {k: vmess_json[k] for k in ('network', 'security', 'ws_path', 'cipher')})
+
+_, vmess_uri = link_by_name['VM-URI']
+assert vmess_uri['host'] == 'vm2.example.com', vmess_uri
+assert vmess_uri['port'] == 8443, vmess_uri
+assert vmess_uri['network'] == 'ws', vmess_uri
+assert vmess_uri['ws_path'] == '/vm2', vmess_uri
+assert vmess_uri['sni'] == 'vm2.example.com', vmess_uri
+print('vmess uri :', {k: vmess_uri[k] for k in ('host', 'port', 'ws_path')})
+
 _, link_ss = link_by_name['SS-Base64']
 assert link_ss['encrypt_method'] == 'aes-256-cfb'
 assert link_ss['password'] == 'password123'
@@ -161,7 +203,7 @@ print('=== base64 wrapped document ===')
 import base64
 wrapped = base64.b64encode(LINKS)
 wrapped_servers, _ = subscription.parse_subscription(wrapped)
-assert len(wrapped_servers) == 3, len(wrapped_servers)
+assert len(wrapped_servers) == 5, len(wrapped_servers)
 print('servers   :', len(wrapped_servers))
 
 print()
@@ -227,7 +269,7 @@ servers_now = store['config']['private_servers']
 subscriptions = store['config']['subscriptions']
 print('servers     :', len(servers_now))
 print('subscription:', len(subscriptions))
-assert len(servers_now) == 5, len(servers_now)
+assert len(servers_now) == 6, len(servers_now)
 assert len(subscriptions) == 1
 subscription_id = list(subscriptions)[0]
 assert len(subscriptions[subscription_id]['proxy_ids']) == len(servers_now)

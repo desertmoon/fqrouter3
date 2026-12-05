@@ -81,4 +81,47 @@ result = upstream.to_private_server(build_environ(
 print('bad port ->', result)
 assert isinstance(result, str)
 
+# VMess over WebSocket + TLS
+result = upstream.to_private_server(build_environ(
+    proxy_type='VMess', host='m.example.com', port='443',
+    uuid='7917213a-c22a-4a00-9233-e31b671b4301', cipher='aes-128-gcm',
+    network='ws', security='tls', sni='m.example.com',
+    ws_path='/vm', ws_host='m.example.com', alpn='h2,http/1.1'))
+print('VMess ->', result)
+assert not isinstance(result, str), result
+assert result['port'] == 443
+assert result['uuid'] == '7917213a-c22a-4a00-9233-e31b671b4301'
+assert result['cipher'] == 'aes-128-gcm'
+assert result['network'] == 'ws'
+assert result['security'] == 'tls'
+assert result['ws_path'] == '/vm'
+
+# an absent cipher must fall back to auto, never to an empty string, because
+# xray rejects a VMess user without a security setting
+result = upstream.to_private_server(build_environ(
+    proxy_type='VMess', host='m.example.com', port='443',
+    uuid='7917213a-c22a-4a00-9233-e31b671b4301'))
+print('VMess default cipher ->', result['cipher'])
+assert result['cipher'] == 'auto', result['cipher']
+assert result['network'] == 'tcp', result['network']
+assert result['security'] == 'none', result['security']
+
+# missing uuid must be rejected
+result = upstream.to_private_server(build_environ(
+    proxy_type='VMess', host='m.example.com', port='443', uuid=''))
+print('VMess without uuid ->', result)
+assert isinstance(result, str)
+
+# missing host must be rejected
+result = upstream.to_private_server(build_environ(
+    proxy_type='VMess', host='', port='443', uuid='u'))
+print('VMess without host ->', result)
+assert isinstance(result, str)
+
+# bad port
+result = upstream.to_private_server(build_environ(
+    proxy_type='VMess', host='m.example.com', port='abc', uuid='u'))
+print('VMess bad port ->', result)
+assert isinstance(result, str)
+
 print('ALL TESTS PASSED')

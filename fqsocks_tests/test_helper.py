@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stu
 
 from fqsocks.proxies import helper
 from fqsocks.proxies.vless import VlessProxy
+from fqsocks.proxies.vmess import VmessProxy
 from fqsocks.proxies.hysteria2 import Hysteria2Proxy
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s %(name)s %(message)s')
@@ -36,13 +37,19 @@ entries = [
         'host': '127.0.0.1', 'port': '18444',
         'password': 'testpass', 'sni': 'example.com', 'insecure': 'true',
     }),
+    VmessProxy.to_entry('m1', {
+        'host': '127.0.0.1', 'port': '18445',
+        'uuid': '7917213a-c22a-4a00-9233-e31b671b4301',
+        'cipher': 'auto', 'network': 'tcp', 'security': 'none',
+    }),
 ]
 ports = proxy_helper.ensure_started(entries)
 print('PORTS', ports)
-assert ports.get('v1') and ports.get('h1'), ports
+assert ports.get('v1') and ports.get('h1') and ports.get('m1'), ports
 
 for entry in entries:
-    proxy = (VlessProxy if entry['type'] == 'vless' else Hysteria2Proxy)(
+    classes = {'vless': VlessProxy, 'vmess': VmessProxy, 'hysteria2': Hysteria2Proxy}
+    proxy = classes[entry['type']](
         entry['host'], entry['port'], proxy_helper, local_port=ports[entry['id']])
     begin_at = time.time()
     sock = socket.create_connection(('127.0.0.1', proxy.local_port), 5)

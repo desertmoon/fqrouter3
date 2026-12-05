@@ -1,10 +1,11 @@
-"""A config that mixes VLESS, Hysteria2 and a legacy proxy.
+"""A config that mixes VLESS, VMess, Hysteria2 and a legacy proxy.
 
-The sidecar must host only the two new protocols while the Shadowsocks proxy
-keeps working the old way. Needs the two xray test servers to be running:
+The sidecar must host only the sidecar protocols while the Shadowsocks proxy
+keeps working the old way. Needs the three xray test servers to be running:
 
     xray run -c vless-server.json   # 127.0.0.1:18443
     xray run -c hy2-server.json     # 127.0.0.1:18444
+    xray run -c vmess-server.json   # 127.0.0.1:18445
 """
 import os
 import sys
@@ -25,6 +26,9 @@ config = {
                'network': 'tcp'},
         'h1': {'proxy_type': 'Hysteria2', 'host': '127.0.0.1', 'port': '18444',
                'password': 'testpass', 'insecure': 'true', 'sni': 'example.com'},
+        'm1': {'proxy_type': 'VMess', 'host': '127.0.0.1', 'port': '18445',
+               'uuid': '7917213a-c22a-4a00-9233-e31b671b4301', 'cipher': 'auto',
+               'security': 'none', 'network': 'tcp'},
         's1': {'proxy_type': 'Shadowsocks', 'host': '127.0.0.1', 'port': '19999',
                'password': 'x', 'encrypt_method': 'table'},
     }
@@ -38,8 +42,9 @@ names = sorted(type(p).__name__ for p in proxy_client.proxies)
 print('PROXIES %s' % names)
 assert 'VlessProxy' in names, names
 assert 'Hysteria2Proxy' in names, names
+assert 'VmessProxy' in names, names
 assert 'ShadowSocksProxy' in names, names
-assert len(proxy_client.proxies) == 3, len(proxy_client.proxies)
+assert len(proxy_client.proxies) == 4, len(proxy_client.proxies)
 
 for proxy in proxy_client.proxies:
     print('%s -> local_port=%s' % (type(proxy).__name__, getattr(proxy, 'local_port', 'n/a')))

@@ -630,6 +630,36 @@ def to_private_server(environ):
             'pin_sha256': args.get('pin_sha256'),
             'insecure': args.get('insecure')
         }
+    elif 'VMess' == proxy_type:
+        host = args['host']
+        if not host:
+            return _('Host must not be empty', '主机必填')
+        port = args['port']
+        if not port:
+            return _('Port must not be empty', '端口必填')
+        try:
+            port = int(port)
+        except:
+            return _('Port must be number', '端口必须是数字')
+        uuid = args.get('uuid')
+        if not uuid:
+            return _('User ID must not be empty', '用户 ID 必填')
+        return {
+            'host': host,
+            'port': port,
+            'uuid': uuid,
+            'cipher': args.get('cipher') or 'auto',
+            'network': args.get('network') or 'tcp',
+            'security': args.get('security') or 'none',
+            'sni': args.get('sni'),
+            'alpn': args.get('alpn'),
+            'fingerprint': args.get('fingerprint'),
+            'ws_path': args.get('ws_path'),
+            'ws_host': args.get('ws_host'),
+            'grpc_service': args.get('grpc_service'),
+            'pin_sha256': args.get('pin_sha256'),
+            'insecure': args.get('insecure')
+        }
     elif 'Hysteria2' == proxy_type:
         host = args['host']
         if not host:
