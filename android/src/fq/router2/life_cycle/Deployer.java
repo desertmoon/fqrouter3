@@ -152,6 +152,19 @@ public class Deployer {
             deleteRecursively(target);
         }
         if (new File(path).exists()) {
+            // In root mode the manager runs as uid 0 and leaves files the app
+            // can never remove; a redeploy that cannot clear the old tree is
+            // worse than one that needs root, because the payload then looks
+            // unzipped and the new one is skipped. rm as root is the only way
+            // to get rid of them.
+            LogUtils.i("retrying " + path + " as root");
+            try {
+                ShellUtils.sudo("rm", "-rf", path);
+            } catch (Exception e) {
+                LogUtils.e("failed to delete " + path + " as root", e);
+            }
+        }
+        if (new File(path).exists()) {
             LogUtils.e("failed to delete " + path);
         }
     }

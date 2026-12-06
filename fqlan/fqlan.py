@@ -25,6 +25,11 @@ LOGGER = logging.getLogger('fqlan')
 LAN_INTERFACE = None
 IP_COMMAND = None
 IFCONFIG_COMMAND = None
+# What the running forge greenlet is currently claiming, so the lie can be
+# retracted. Kept as module state rather than a greenlet local because the
+# cleanup runs after the greenlet is killed, and during shutdown from a signal
+# handler where no greenlet of ours is running at all.
+FORGED = None
 RE_IFCONFIG_IP = re.compile(r'inet addr:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})')
 RE_MAC_ADDRESS = re.compile(r'[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+:[0-9a-f]+')
 RE_DEFAULT_GATEWAY = re.compile(r'default via (\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})')
@@ -82,6 +87,7 @@ def main():
 
 
 def forge(victim, from_ip=None, from_mac=None, to_ip=None, to_mac=None):
+    global FORGED
     LOGGER.info('forge started, victims: %s' % str(victim))
     my_ip, my_mac = get_ip_and_mac()
     to_mac = to_mac or arping(my_ip, my_mac, to_ip)
@@ -92,11 +98,16 @@ def forge(victim, from_ip=None, from_mac=None, to_ip=None, to_mac=None):
         try:
             sock = socket.socket(socket.PF_PACKET, socket.SOCK_RAW)
             with contextlib.closing(sock):
-                sock.bind((LAN_INTERFACE, dpkt.ethernet.ETH_TYPE_ARP))
+                sock.bind((get_lan_interface(), dpkt.ethernet.ETH_TYPE_ARP))
                 from_ip = from_ip or get_default_gateway()
                 from_mac = from_mac or arping(my_ip, my_mac, from_ip)
                 LOGGER.info('forge from: %s %s' % (from_ip, from_mac))
                 LOGGER.info('forge to: %s %s' % (to_ip, to_mac))
+                # Remember what we are claiming so unforge() can take it back
+                # even after this greenlet is killed: the victims keep using
+                # the lie until their ARP cache expires.
+                FORGED = (from_ip, from_mac, to_mac, [tuple(v) for v in victims])
+                write_forged_state(from_ip, from_mac, to_mac, victims)
                 while True:
                     for victim_ip, victim_mac in victims:
                         LOGGER.info('forge victim %s %s' % (victim_ip, victim_mac))
@@ -110,6 +121,123 @@ def forge(victim, from_ip=None, from_mac=None, to_ip=None, to_mac=None):
             gevent.sleep(10)
     LOGGER.error('give up forge')
     return False
+
+
+def unforge():
+    """Tell every victim the truth again: the gateway is the gateway, not us.
+
+    Forge only stops lying when the greenlet dies, but the victims believe the
+    last reply they got, so killing the greenlet leaves them pointing at a MAC
+    that no longer forwards -- they are offline until their ARP cache expires.
+    This is safe to call when nothing was forged, and it must be called from
+    the shutdown hook too, which is why it opens its own socket instead of
+    reusing the greenlet's.
+    """
+    global FORGED
+    forged = FORGED or read_forged_state()
+    if not forged:
+        FORGED = None
+        return False
+    from_ip, from_mac, to_mac, victims = forged
+    LOGGER.info('unforge started, victims: %s' % str(victims))
+    try:
+        sock = socket.socket(socket.PF_PACKET, socket.SOCK_RAW)
+        with contextlib.closing(sock):
+            sock.bind((get_lan_interface(), dpkt.ethernet.ETH_TYPE_ARP))
+            for i in range(3):
+                for victim_ip, victim_mac in victims:
+                    # Repeat: a single frame can be lost, and the whole point
+                    # of this function is to not leave a host offline.
+                    restore_arp(sock, victim_ip, victim_mac, from_ip, from_mac)
+                pause(0.2)
+        # Only forget the lie once the correction actually went out, so a
+        # failure here can still be retried by the next call.
+        FORGED = None
+        clear_forged_state()
+        LOGGER.info('unforge done')
+        return True
+    except:
+        LOGGER.exception('failed to restore the real default gateway')
+        return False
+
+
+FORGED_STATE_FILE = '/data/data/fq.router2/forged.json'
+
+
+def write_forged_state(from_ip, from_mac, to_mac, victims):
+    """Persist the lie so `manager/main.py clean` can retract it.
+
+    clean runs in its own interpreter, after this one is gone, and the victims
+    keep pointing at us until their ARP cache expires -- so the handoff has to
+    survive the process.
+    """
+    try:
+        with open(FORGED_STATE_FILE, 'w') as f:
+            json.dump({
+                'from_ip': from_ip, 'from_mac': from_mac, 'to_mac': to_mac,
+                'victims': [list(v) for v in victims]}, f)
+    except:
+        LOGGER.exception('failed to persist the forged arp state')
+
+
+def read_forged_state():
+    try:
+        with open(FORGED_STATE_FILE) as f:
+            state = json.load(f)
+        return (state['from_ip'], state['from_mac'], state['to_mac'],
+                [tuple(v) for v in state['victims']])
+    except:
+        return None
+
+
+def clear_forged_state():
+    try:
+        os.remove(FORGED_STATE_FILE)
+    except:
+        pass
+
+
+def pause(seconds):
+    """Sleep between frames without requiring a working gevent hub.
+
+    unforge() also runs from the shutdown hook, which sets shell.RAW because a
+    signal handler must not switch greenlets. Losing the pause there is fine:
+    the frames just go out back to back.
+    """
+    try:
+        gevent.sleep(seconds)
+    except:
+        pass
+
+
+def restore_arp(sock, victim_ip, victim_mac, from_ip, from_mac):
+    """Two replies that undo send_forged_arp: real MACs on both sides."""
+    # Victim's view: "the gateway's MAC is the gateway's MAC".
+    arp = dpkt.arp.ARP()
+    arp.sha = eth_aton(from_mac)
+    arp.spa = socket.inet_aton(from_ip)
+    arp.tha = eth_aton(victim_mac)
+    arp.tpa = socket.inet_aton(victim_ip)
+    arp.op = dpkt.arp.ARP_OP_REPLY
+    eth = dpkt.ethernet.Ethernet()
+    eth.src = arp.sha
+    eth.dst = eth_aton(victim_mac)
+    eth.data = arp
+    eth.type = dpkt.ethernet.ETH_TYPE_ARP
+    sock.send(bytes(eth))
+    # Gateway's view: "the victim's MAC is the victim's MAC".
+    arp = dpkt.arp.ARP()
+    arp.sha = eth_aton(victim_mac)
+    arp.spa = socket.inet_aton(victim_ip)
+    arp.tha = eth_aton(from_mac)
+    arp.tpa = socket.inet_aton(from_ip)
+    arp.op = dpkt.arp.ARP_OP_REPLY
+    eth = dpkt.ethernet.Ethernet()
+    eth.src = arp.sha
+    eth.dst = eth_aton(from_mac)
+    eth.data = arp
+    eth.type = dpkt.ethernet.ETH_TYPE_ARP
+    sock.send(bytes(eth))
 
 
 def send_forged_arp(sock, victim_ip, victim_mac, from_ip, from_mac, to_mac):

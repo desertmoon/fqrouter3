@@ -351,6 +351,22 @@
         </div>
     </div>
     <div class="row">
+        <div class="col-xs-12">
+            <p class="text-warning" style="margin-bottom: 0;">
+                {{ _(
+                """
+                Only IPv4 TCP is covered. IPv6, UDP and ICMP from the picked devices still go out directly, so QUIC
+                (UDP 443) is refused to make browsers fall back to TCP, and sites that are IPv6-only or UDP-only will
+                not be proxied.
+                """,
+                """
+                只覆盖 IPv4 TCP。被选中设备的 IPv6、UDP 和 ICMP 流量仍然直接出去，因此 UDP 443（QUIC）会被拒绝，
+                以便浏览器立刻回退到 TCP；纯 IPv6 或纯 UDP 的站点不会被代理。
+                """) }}
+            </p>
+        </div>
+    </div>
+    <div class="row">
         <div class="col-sm-12 hide" id="lan-devices">
             <div class="busy-indicator" class="hide"></div>
             <table class="table table-striped" style="margin-bottom: 0;">

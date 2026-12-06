@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           package="fq.router2"
-          android:versionCode="330"
-          android:versionName="3.2.10">
+          android:versionCode="335"
+          android:versionName="3.2.15">
     <!-- Termux's Python ELF needs API 24+. Busybox, the python launcher and fqproxy-helper ship
          as lib/<abi>/lib*.so so that Android installs them into the native library directory;
          that is the only place SELinux still allows an untrusted app to execve() from, which is

@@ -1,4 +1,5 @@
 import os
+import json
 import logging
 import socket
 import re
@@ -64,6 +65,11 @@ RULES = [
         {'target': 'ACCEPT', 'source': '0.0.0.0/0', 'destination': '0.0.0.0/0'},
         ('filter', 'FORWARD', '-j ACCEPT')
     )]
+
+# What setup_lo_alias() changed on the system, so teardown_lo_alias() can put
+# it back instead of guessing.
+saved_ipv4_forward = None
+saved_forward_policy = None
 
 
 def stop_hotspot():
@@ -652,28 +658,150 @@ def setup_networking(hotspot_interface):
 
 
 def setup_lo_alias():
+    global saved_ipv4_forward, saved_forward_policy
+    # Remember what we are about to change. teardown_lo_alias() has to put
+    # these back: leaving ip_forward=1 or FORWARD=ACCEPT behind is invisible
+    # until someone notices the phone is now routing for the whole LAN.
+    saved_ipv4_forward = read_ipv4_forward()
+    saved_forward_policy = read_forward_policy()
+    write_lo_alias_state(saved_ipv4_forward, saved_forward_policy)
     setup_network_interface_ip('lo:1', '10.1.2.3', '255.255.255.255')
     enable_ipv4_forward()
     shell_execute('iptables -P FORWARD ACCEPT')
     iptables.insert_rules(RULES, to_fq_chain=False)
 
 
+LO_ALIAS_STATE_FILE = '/data/data/fq.router2/lo-alias-state.json'
+
+
+def write_lo_alias_state(ipv4_forward, forward_policy):
+    """Persist the saved values so the `clean` process can restore them.
+
+    `main.py clean` runs in its own interpreter before the manager is killed,
+    so it has none of this module's memory. The file is the handoff.
+    """
+    try:
+        with open(LO_ALIAS_STATE_FILE, 'w') as f:
+            json.dump({'ipv4_forward': ipv4_forward, 'forward_policy': forward_policy}, f)
+    except:
+        LOGGER.exception('failed to persist the lo alias state')
+
+
+def read_lo_alias_state():
+    try:
+        with open(LO_ALIAS_STATE_FILE) as f:
+            state = json.load(f)
+        return state.get('ipv4_forward'), state.get('forward_policy')
+    except:
+        return None, None
+
+
+def clear_lo_alias_state():
+    try:
+        os.remove(LO_ALIAS_STATE_FILE)
+    except:
+        pass
+
+
 def teardown_lo_alias():
-    """Undo setup_lo_alias().
+    """Undo setup_lo_alias(), completely and without raising.
 
     Without this the 10.1.2.3 alias and its MASQUERADE rule outlive the
     process. The alias alone is harmless, but the leftover MASQUERADE makes
     every later connection appear to originate from 10.1.2.3, which no longer
     exists, so the device loses connectivity until it is removed by hand.
+
+    Every step is independent and best-effort on purpose: this runs from the
+    shutdown hook, where a single failure must not skip the remaining steps.
     """
+    global saved_ipv4_forward, saved_forward_policy
+    if saved_ipv4_forward is None and saved_forward_policy is None:
+        saved_ipv4_forward, saved_forward_policy = read_lo_alias_state()
     try:
         iptables.delete_rules(RULES, to_fq_chain=False)
     except:
         LOGGER.exception('failed to delete lo alias rules')
+    # `ifconfig lo:1 0.0.0.0` is not portable -- toybox refuses it with
+    # "ioctl 8914: Cannot assign requested address". Deleting the address by
+    # prefix works on every busybox we ship. It fails with EADDRNOTAVAIL when
+    # the alias is already gone, which is the normal case for a second
+    # teardown, so look before deleting instead of parsing the error.
     try:
-        shell_execute('%s lo:1 0.0.0.0' % IFCONFIG_PATH)
+        if lo_alias_present():
+            shell_execute('%s addr del 10.1.2.3/32 dev lo' % IP_PATH)
+        else:
+            LOGGER.info('the 10.1.2.3 alias was already gone')
     except:
-        LOGGER.exception('failed to remove lo:1 alias')
+        LOGGER.exception('failed to remove the 10.1.2.3 alias')
+    try:
+        restore_forward_policy(saved_forward_policy)
+    except:
+        LOGGER.exception('failed to restore the FORWARD policy')
+    try:
+        restore_ipv4_forward(saved_ipv4_forward)
+    except:
+        LOGGER.exception('failed to restore ipv4 forwarding')
+    saved_ipv4_forward = None
+    saved_forward_policy = None
+    clear_lo_alias_state()
+
+
+def lo_alias_present():
+    """Is 10.1.2.3 still assigned to lo?
+
+    Deleting an address that is not there is an error on every iproute2
+    flavour we ship, and a second teardown is expected: clean() runs before
+    the process is killed, then the shutdown hook runs again from the same
+    interpreter. Asking first keeps that path quiet.
+    """
+    try:
+        output = shell_execute('%s addr show dev lo' % IP_PATH)
+    except:
+        LOGGER.exception('failed to list the loopback addresses')
+        return True
+    return '10.1.2.3' in output
+
+
+def read_ipv4_forward():
+    try:
+        output = shell_execute('%s cat /proc/sys/net/ipv4/ip_forward' % BUSYBOX_PATH)
+        return output.strip()
+    except:
+        LOGGER.exception('failed to read ipv4 forwarding')
+        return None
+
+
+def read_forward_policy():
+    try:
+        output = shell_execute('iptables -S FORWARD')
+    except:
+        LOGGER.exception('failed to read the FORWARD policy')
+        return None
+    for line in output.splitlines():
+        if line.startswith('-P FORWARD '):
+            return line.split()[-1]
+    return None
+
+
+def restore_ipv4_forward(value):
+    if value not in ('0', '1'):
+        return
+    LOGGER.info('restore ipv4 forward to %s' % value)
+    # Go through shell_execute even without su: it also handles the RAW mode
+    # used by the shutdown hook, and it reports failures instead of raising a
+    # bare OSError from open().
+    try:
+        shell_execute('%s echo %s > /proc/sys/net/ipv4/ip_forward' % (BUSYBOX_PATH, value))
+    except:
+        with open('/proc/sys/net/ipv4/ip_forward', 'w') as f:
+            f.write(value)
+
+
+def restore_forward_policy(value):
+    if value not in ('ACCEPT', 'DROP'):
+        return
+    LOGGER.info('restore FORWARD policy to %s' % value)
+    shell_execute('iptables -P FORWARD %s' % value)
 
 
 def setup_network_interface_ip(iface, ip, netmask):

@@ -146,6 +146,13 @@ public class ShellUtils {
             put("TMPDIR", tmpDir.getAbsolutePath());
             put("PURE_PYTHON", "1");
             put("GEVENT_PURE_PYTHON", "1");
+            // In root mode the manager runs as uid 0, so every __pycache__ it
+            // writes is owned by root and the app (u0_aNNN) can never delete
+            // it. That breaks redeploys: clearDataDirectory() fails on the
+            // first directory it cannot remove, and the new payload is then
+            // silently skipped. Writing no bytecode at all avoids the whole
+            // class of problem, and a 30MB payload is deployed once anyway.
+            put("PYTHONDONTWRITEBYTECODE", "1");
             put("SSL_CERT_FILE", PYTHON_HOME + "/etc/tls/cert.pem");
             put("SSL_CERT_DIR", PYTHON_HOME + "/etc/tls/certs");
             // fqsocks' helper.py looks the sidecar up here before falling back to its own search

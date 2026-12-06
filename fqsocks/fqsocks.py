@@ -68,8 +68,7 @@ def handle_clear_states(environ, start_response):
     http_gateway.dns_cache = {}
     networking.default_interface_ip_cache = None
     lan_device.lan_devices = {}
-    if lan_device.forge_greenlet is not None:
-        lan_device.forge_greenlet.kill()
+    lan_device.stop_forge()
     LOGGER.info('cleared states upon request')
     start_response(httplib.OK, [('Content-Type', 'text/plain')])
     yield 'OK'

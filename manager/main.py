@@ -88,6 +88,28 @@ IPV6_BLOCK_RULES = [
         {'target': 'REJECT'},
         ('filter', 'OUTPUT', '-j REJECT')
     )]
+# Forwarded UDP/443 is QUIC, and the transparent gateway only relays TCP. Those
+# packets would be forwarded unproxied: they keep the LAN client's source
+# address, neither MASQUERADE rule matches, and the kernel has no route for them
+# (Android keeps the default route in a per-interface table), so they are
+# silently dropped. Browsers then sit on a dead QUIC handshake until it times
+# out before retrying over TCP, which is what makes the first page load after
+# picking a device feel broken. Answering with an ICMP port-unreachable makes
+# them fall back to TCP immediately.
+#
+# REJECT only works where the kernel can still reply, which rules out the mangle
+# table ("iptables: Invalid argument"), so this has to live in filter/FORWARD.
+# 10.24.1.0/24 is excluded: those are hotspot clients, really NATed, not proxied.
+UDP443_REJECT_RULES = [
+    (
+        # iptables prints the protocol a second time in the extra column
+        # ("udp dpt:443 reject-with ..."), so the signature has to spell it out
+        # or contains_rule() never matches and every start adds another copy.
+        {'target': 'REJECT', 'prot': 'udp',
+         'extra': 'udp dpt:443 reject-with icmp-port-unreachable'},
+        ('filter', 'FORWARD',
+         '-p udp --dport 443 ! -s 10.24.1.0/24 -j REJECT --reject-with icmp-port-unreachable')
+    )]
 default_dns_server = config.get_default_dns_server()
 DNS_HANDLER = fqdns.DnsHandler(
     enable_china_domain=True, enable_hosted_domain=True,
@@ -136,6 +158,9 @@ def needs_su():
 
 
 def run():
+    # Registered first so it runs before the chains are flushed: putting the
+    # victims' ARP caches back is only useful while we still forward for them.
+    shutdown_hook.add(fqlan.unforge)
     iptables.init_fq_chains()
     shutdown_hook.add(iptables.flush_fq_chain)
     iptables.insert_rules(DNS_RULES)
@@ -147,6 +172,8 @@ def run():
         shutdown_hook.add(functools.partial(iptables.delete_rules, IPV6_BLOCK_RULES, command=iptables.IPV6))
     wifi.setup_lo_alias()
     shutdown_hook.add(wifi.teardown_lo_alias)
+    iptables.insert_rules(UDP443_REJECT_RULES, to_fq_chain=False)
+    shutdown_hook.add(functools.partial(iptables.delete_rules, UDP443_REJECT_RULES, to_fq_chain=False))
     # the fwmark route for LAN scanning is created lazily by fqlan.scan(),
     # but always tear it down in case a scan left it behind
     shutdown_hook.add(functools.partial(fqlan.teardown_mark_route, LAN_SCAN_MARK))
@@ -182,7 +209,32 @@ def run():
 def clean():
     LOGGER.info('clean...')
     try:
+        # Retract the ARP lie first: it is the only thing here that leaves
+        # another machine broken, and it stops working the moment we flush the
+        # chains or drop the alias.
+        try:
+            fqlan.unforge()
+        except:
+            LOGGER.exception('failed to retract the forged arp')
         iptables.flush_fq_chain()
+        # flush_fq_chain() only knows about the fq_* chains, so anything that
+        # was inserted straight into a builtin chain has to go explicitly.
+        try:
+            iptables.delete_rules(UDP443_REJECT_RULES, to_fq_chain=False)
+        except:
+            LOGGER.exception('failed to delete the udp/443 reject rule')
+        # The lo alias and the forwarding switches are not iptables state, so
+        # flushing chains is not enough to undo setup_lo_alias(). This runs
+        # before the process is killed, which makes it the last chance to put
+        # the device back the way it was found.
+        try:
+            wifi.teardown_lo_alias()
+        except:
+            LOGGER.exception('failed to tear down the lo alias')
+        try:
+            fqlan.teardown_mark_route(LAN_SCAN_MARK)
+        except:
+            LOGGER.exception('failed to tear down the lan scan mark route')
         try:
             LOGGER.info('iptables -L -v -n')
             LOGGER.info(shell.check_output(shlex.split('iptables -L -v -n')))

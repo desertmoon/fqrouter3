@@ -57,7 +57,13 @@ def handle_lan_update(environ, start_response):
     lan_devices[ip]['is_picked'] = is_picked
     if forge_greenlet:
         forge_greenlet.kill()
-    forge_greenlet = gevent.spawn(lan_forge)
+    if any(device['is_picked'] for device in lan_devices.values()):
+        forge_greenlet = gevent.spawn(lan_forge)
+    else:
+        # Nothing is picked any more: stop lying instead of leaving the last
+        # victims pointing at a MAC that no longer forwards.
+        forge_greenlet = None
+        fqlan.unforge()
     return [json.dumps({'success': True})]
 
 
@@ -85,7 +91,24 @@ def lan_forge():
     for lan_device in lan_devices.values():
         if lan_device['is_picked']:
             victims.append((lan_device['ip'], lan_device['mac']))
+    # Retract whatever the previous run claimed before claiming anything new.
+    # Unpicking a device has to put its ARP cache back, and re-forging a
+    # shorter list would leave the dropped device pointing at us forever.
+    fqlan.unforge()
     if victims:
         fqlan.forge(victims)
     else:
         LOGGER.info('no devices picked')
+
+
+def stop_forge():
+    """Kill the forge greenlet and take the lie back.
+
+    Called both when the last device is unpicked and from the shutdown path;
+    must stay safe when nothing was forged.
+    """
+    global forge_greenlet
+    if forge_greenlet is not None:
+        forge_greenlet.kill()
+        forge_greenlet = None
+    fqlan.unforge()
